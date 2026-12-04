@@ -37,7 +37,8 @@ class AIControlApp(tk.Tk):
         super().__init__(className=WM_CLASS)
         self.title("Local AI & Docker Control Panel")
         self.set_icon()
-        self.geometry("620x500")
+        # No fixed size: the window grows to fit its widest content (the
+        # Software & Updates table), whatever the font size/scaling.
         self.resizable(False, False)
         self.configure(bg="#1e1e2e")
 
@@ -50,8 +51,21 @@ class AIControlApp(tk.Tk):
 
         self.setup_styles()
         self.build_ui()
+        self.fit_window()
         self.refresh_status()
         self.refresh_versions()
+
+    def fit_window(self):
+        """Size the window to its content once, then keep it fixed.
+
+        The table has fixed column widths, so its natural width is known now;
+        wrap the note to it and lock the size so later status messages can't
+        stretch the window.
+        """
+        self.update_idletasks()
+        self.sw_note.config(wraplength=self.sw_card.winfo_reqwidth() - 4)
+        self.update_idletasks()
+        self.geometry(f"{self.winfo_reqwidth()}x{self.winfo_reqheight()}")
 
     def set_icon(self):
         for theme in ICON_THEMES:
@@ -183,16 +197,19 @@ class AIControlApp(tk.Tk):
         cols = ["Software", "Installed", "Latest", "Auto-update", ""]
         for c, title in enumerate(cols):
             ttk.Label(card, text=title, style="Head.TLabel").grid(row=0, column=c, sticky="w", padx=4, pady=(0, 6))
-        card.grid_columnconfigure(0, weight=1)
+        # Fixed widths (in characters) so long names and Debian version strings
+        # such as "29.1.3-0ubuntu4.1" are never cut off, and the table doesn't
+        # jump around when versions arrive after the background check.
+        col_chars = {0: 15, 1: 19, 2: 19, 3: 6}
 
         for r, item in enumerate(versions.SOFTWARE, start=1):
-            name = ttk.Label(card, text=item["name"], style="CardTitle.TLabel")
+            name = ttk.Label(card, text=item["name"], style="CardTitle.TLabel", width=col_chars[0])
             name.grid(row=r, column=0, sticky="w", padx=4, pady=4)
-            inst = ttk.Label(card, text="…", style="Info.TLabel")
+            inst = ttk.Label(card, text="…", style="Info.TLabel", width=col_chars[1])
             inst.grid(row=r, column=1, sticky="w", padx=4)
-            latest = ttk.Label(card, text="…", style="Info.TLabel")
+            latest = ttk.Label(card, text="…", style="Info.TLabel", width=col_chars[2])
             latest.grid(row=r, column=2, sticky="w", padx=4)
-            auto = ttk.Label(card, text="…", style="Info.TLabel")
+            auto = ttk.Label(card, text="…", style="Info.TLabel", width=col_chars[3])
             auto.grid(row=r, column=3, sticky="w", padx=4)
             auto.bind("<Enter>", lambda e, k=item["key"]: self.show_auto_detail(k))
             auto.bind("<Leave>", lambda e: self.footer_lbl.config(text="Ready") if not self.busy else None)
@@ -217,11 +234,13 @@ class AIControlApp(tk.Tk):
         self.btn_check.pack(side="left")
         self.sw_checked_lbl = ttk.Label(bar, text="", style="Sub.TLabel")
         self.sw_checked_lbl.pack(side="left", padx=10)
-        ttk.Label(page, style="Sub.TLabel", wraplength=560, justify="left",
-                  text="Auto-update = kept current by Ubuntu's unattended-upgrades (daily). "
-                       "Hover an entry for details. Apps are installed from their official apt "
-                       "repos where one exists, so Ubuntu's Software Updater handles them too."
-                  ).pack(fill="x", padx=10, pady=(10, 0))
+        # Start narrow so the note never drives the window width; the table does.
+        self.sw_card = card
+        self.sw_note = note = ttk.Label(page, style="Sub.TLabel", justify="left", wraplength=300,
+                         text="Auto-update = kept current by Ubuntu's unattended-upgrades (daily). "
+                              "Hover an entry for details. Apps are installed from their official apt "
+                              "repos where one exists, so Ubuntu's Software Updater handles them too.")
+        note.pack(fill="x", padx=10, pady=(10, 0))
 
     def show_auto_detail(self, key):
         info = self.sw_rows[key]["info"]
