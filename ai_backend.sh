@@ -1,8 +1,75 @@
 #!/usr/bin/env bash
+# Privileged helper for the AI Control Panel. Runs under sudo (see README),
+# so every action is a fixed, whitelisted operation.
 set -e
 
 ACTION=$1
 MODE=$2
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WEBUI_IMAGE="ghcr.io/open-webui/open-webui:main"
+export DEBIAN_FRONTEND=noninteractive
+APT_OPTS=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+
+# Software this helper may install/upgrade through apt.
+APT_WHITELIST=" docker.io claude-desktop code "
+
+webui_net_mode() {
+  local info
+  info=$(docker inspect -f '{{json .HostConfig.PortBindings}}' open-webui 2>/dev/null || echo "")
+  if echo "$info" | grep -qE '"HostIp":"(0\.0\.0\.0)?"'; then echo network; else echo local; fi
+}
+
+# (Re)create the open-webui container with the given network mode, keeping the
+# data volume; restarts it if it was running before.
+webui_recreate() {
+  local mode=$1 bind was_running=false
+  if [ "$mode" = "network" ]; then bind="0.0.0.0:3000:8080"; else bind="127.0.0.1:3000:8080"; fi
+  if docker ps --format '{{.Names}}' | grep -q '^open-webui$'; then was_running=true; fi
+  docker rm -f open-webui >/dev/null 2>&1 || true
+  docker create -p "$bind" \
+    --add-host=host.docker.internal:host-gateway \
+    -v open-webui:/app/backend/data \
+    --name open-webui --restart always \
+    "$WEBUI_IMAGE" >/dev/null
+  if [ "$was_running" = true ]; then docker start open-webui >/dev/null; fi
+}
+
+setup_claude_repo() {
+  # Anthropic's apt repo. Once claude-desktop is installed its own package
+  # takes over these files (and adds itself to unattended-upgrades).
+  install -m 0644 "$SCRIPT_DIR/packaging/claude-desktop-archive-keyring.asc" \
+    /usr/share/keyrings/claude-desktop-archive-keyring.asc
+  if ! grep -rqs "downloads.claude.ai/claude-desktop/apt" /etc/apt/sources.list.d/; then
+    echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" \
+      > /etc/apt/sources.list.d/claude-desktop.list
+  fi
+}
+
+setup_vscode_repo() {
+  # Microsoft's official apt repo for VS Code (as documented on code.visualstudio.com).
+  apt-get install "${APT_OPTS[@]}" wget gpg
+  wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /usr/share/keyrings/microsoft.gpg
+  chmod 0644 /usr/share/keyrings/microsoft.gpg
+  if ! grep -rqs "packages.microsoft.com/repos/code" /etc/apt/sources.list.d/; then
+    cat > /etc/apt/sources.list.d/vscode.sources <<EOF
+Types: deb
+URIs: https://packages.microsoft.com/repos/code
+Suites: stable
+Components: main
+Architectures: amd64,arm64,armhf
+Signed-By: /usr/share/keyrings/microsoft.gpg
+EOF
+  fi
+  # We manage the repo ourselves; stop the package from adding a duplicate.
+  echo "code code/add-microsoft-repo boolean false" | debconf-set-selections
+  # Let unattended-upgrades keep VS Code current, like Claude Desktop does.
+  cat > /etc/apt/apt.conf.d/52ai-control-panel-vscode <<'EOF'
+// Managed by ai-control-panel: auto-update VS Code from Microsoft's repo.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=code stable,archive=stable,site=packages.microsoft.com";
+};
+EOF
+}
 
 case "$ACTION" in
   status)
@@ -17,11 +84,10 @@ case "$ACTION" in
     if [ "$D_STATE" = "active" ]; then
       if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^open-webui$'; then
         W_STATE="running"
+      elif ! docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^open-webui$'; then
+        W_STATE="missing"
       fi
-      PORT_INFO=$(docker inspect -f '{{json .HostConfig.PortBindings}}' open-webui 2>/dev/null || echo "")
-      if echo "$PORT_INFO" | grep -qE '"HostIp":"(0\.0\.0\.0)?"'; then
-        W_NET="network"
-      fi
+      W_NET=$(webui_net_mode)
     fi
     echo "$D_STATE|$O_STATE|$O_NET|$W_STATE|$W_NET"
     ;;
@@ -58,31 +124,63 @@ case "$ACTION" in
         --add-host=host.docker.internal:host-gateway \
         -v open-webui:/app/backend/data \
         --name open-webui --restart always \
-        ghcr.io/open-webui/open-webui:main
+        "$WEBUI_IMAGE"
     fi
     ;;
   webui-stop)
     docker stop open-webui
     ;;
   webui-net)
-    if [ "$MODE" = "network" ]; then
-      PORT_BIND="0.0.0.0:3000:8080"
-    else
-      PORT_BIND="127.0.0.1:3000:8080"
+    [ "$MODE" = "network" ] || MODE=local
+    webui_recreate "$MODE"
+    ;;
+
+  # ---------------- software install / update ----------------
+  apt-refresh)
+    apt-get update -q
+    ;;
+  apt-upgrade)
+    case "$APT_WHITELIST" in *" $MODE "*) ;; *) echo "Package not allowed: $MODE" >&2; exit 1 ;; esac
+    apt-get update -q
+    apt-get install --only-upgrade "${APT_OPTS[@]}" "$MODE"
+    ;;
+  docker-install)
+    apt-get update -q
+    apt-get install "${APT_OPTS[@]}" docker.io
+    systemctl enable --now docker
+    ;;
+  claude-install)
+    setup_claude_repo
+    apt-get update -q
+    apt-get install "${APT_OPTS[@]}" claude-desktop
+    ;;
+  vscode-install)
+    setup_vscode_repo
+    apt-get update -q
+    apt-get install "${APT_OPTS[@]}" code
+    ;;
+  ollama-install|ollama-update)
+    # Ollama has no apt repo; its official installer is the native route and
+    # also upgrades in place (keeps models and the systemd override).
+    apt-get install "${APT_OPTS[@]}" curl
+    curl -fsSL https://ollama.com/install.sh | sh
+    ;;
+  webui-install)
+    systemctl is-active --quiet docker || systemctl start docker
+    docker pull "$WEBUI_IMAGE"
+    if ! docker ps -a --format '{{.Names}}' | grep -q '^open-webui$'; then
+      webui_recreate local
     fi
+    ;;
+  webui-update)
+    systemctl is-active --quiet docker || systemctl start docker
+    docker pull "$WEBUI_IMAGE"
     WAS_RUNNING=false
-    if docker ps --format '{{.Names}}' | grep -q '^open-webui$'; then
-      WAS_RUNNING=true
-    fi
-    docker rm -f open-webui >/dev/null 2>&1 || true
-    docker create -p "$PORT_BIND" \
-      --add-host=host.docker.internal:host-gateway \
-      -v open-webui:/app/backend/data \
-      --name open-webui --restart always \
-      ghcr.io/open-webui/open-webui:main >/dev/null
-    if [ "$WAS_RUNNING" = true ]; then
-      docker start open-webui >/dev/null
-    fi
+    if docker ps --format '{{.Names}}' | grep -q '^open-webui$'; then WAS_RUNNING=true; fi
+    webui_recreate "$(webui_net_mode)"
+    # An update should leave the UI usable even if it was stopped before.
+    [ "$WAS_RUNNING" = true ] || docker start open-webui >/dev/null
+    docker image prune -f >/dev/null 2>&1 || true
     ;;
   *)
     echo "Unknown command"
