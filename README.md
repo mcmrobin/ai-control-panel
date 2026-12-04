@@ -35,6 +35,8 @@ The apt-based apps also show up in Ubuntu's own Software Updater.
 - `versions.py`: reads installed and latest versions and the auto-update status. Runs as your user and changes nothing.
 - `ai_backend.sh`: privileged helper for `systemctl`, `docker` and `apt`. It only runs a fixed set of actions.
 - `packaging/claude-desktop-archive-keyring.asc`: public signing key for Anthropic's Claude Desktop apt repo.
+- `packaging/install-desktop.sh`: adds the app-menu launcher and icon for the current user.
+- `packaging/icons/`: the app icon in several sizes, rendered by `packaging/make_icon.py`.
 
 ## Setup (fresh Ubuntu install)
 1. Install the panel's own dependencies:
@@ -43,7 +45,7 @@ The apt-based apps also show up in Ubuntu's own Software Updater.
    `chmod +x ~/ai-control-panel/ai_backend.sh ~/ai-control-panel/app.py`
 3. Let the helper run without a password prompt:
    `echo "$USER ALL=(ALL) NOPASSWD: $HOME/ai-control-panel/ai_backend.sh" | sudo tee /etc/sudoers.d/ai-control-panel && sudo chmod 0440 /etc/sudoers.d/ai-control-panel`
-4. Run it: `python3 ~/ai-control-panel/app.py`
+4. Add it to the app menu and dock (with its icon): `~/ai-control-panel/packaging/install-desktop.sh`, then launch **Local AI Control Panel**. You can also run `python3 ~/ai-control-panel/app.py` directly.
 5. Open the **Software & Updates** tab and click **Install** on anything missing. A good order is Docker Engine, then Ollama, then Open WebUI, then Claude Desktop and VS Code.
 6. Pull a small model to get started, for example `ollama pull llama3.2:3b`, and open Open WebUI at <http://localhost:3000>.
 

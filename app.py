@@ -11,6 +11,10 @@ from tkinter import ttk, messagebox
 import versions
 
 BACKEND = os.path.expanduser("~/ai-control-panel/ai_backend.sh")
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packaging", "icons")
+# Window class; must match StartupWMClass in the .desktop entry so the dock
+# groups the window under the launcher and shows its icon.
+WM_CLASS = "ai-control-panel"
 
 def run_cmd(cmd):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True)
@@ -27,8 +31,9 @@ def get_local_ip():
 
 class AIControlApp(tk.Tk):
     def __init__(self):
-        super().__init__()
+        super().__init__(className=WM_CLASS)
         self.title("Local AI & Docker Control Panel")
+        self.set_icon()
         self.geometry("620x500")
         self.resizable(False, False)
         self.configure(bg="#1e1e2e")
@@ -44,6 +49,14 @@ class AIControlApp(tk.Tk):
         self.build_ui()
         self.refresh_status()
         self.refresh_versions()
+
+    def set_icon(self):
+        try:
+            self._icons = [tk.PhotoImage(file=os.path.join(ICON_DIR, f"ai-control-panel-{n}.png"))
+                           for n in (256, 128, 64, 48, 32, 16)]
+            self.iconphoto(True, *self._icons)
+        except tk.TclError:
+            pass  # icons missing: fall back to the default
 
     def setup_styles(self):
         style = ttk.Style(self)
