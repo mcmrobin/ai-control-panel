@@ -11,7 +11,10 @@ from tkinter import ttk, messagebox
 import versions
 
 BACKEND = os.path.expanduser("~/ai-control-panel/ai_backend.sh")
-ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packaging", "icons")
+# Stock theme icon, also used by the .desktop launcher, so the dock and the
+# app grid show the same picture.
+ICON_NAME = "utilities-system-monitor"
+ICON_THEMES = ["Yaru", "Adwaita", "hicolor", "HighContrast"]
 # Window class; must match StartupWMClass in the .desktop entry so the dock
 # groups the window under the launcher and shows its icon.
 WM_CLASS = "ai-control-panel"
@@ -51,12 +54,17 @@ class AIControlApp(tk.Tk):
         self.refresh_versions()
 
     def set_icon(self):
-        try:
-            self._icons = [tk.PhotoImage(file=os.path.join(ICON_DIR, f"ai-control-panel-{n}.png"))
-                           for n in (256, 128, 64, 48, 32, 16)]
-            self.iconphoto(True, *self._icons)
-        except tk.TclError:
-            pass  # icons missing: fall back to the default
+        for theme in ICON_THEMES:
+            files = [f"/usr/share/icons/{theme}/{n}x{n}/apps/{ICON_NAME}.png" for n in (256, 48, 32, 16)]
+            files = [f for f in files if os.path.exists(f)]
+            if not files:
+                continue
+            try:
+                self._icons = [tk.PhotoImage(file=f) for f in files]
+                self.iconphoto(True, *self._icons)
+                return
+            except tk.TclError:
+                continue
 
     def setup_styles(self):
         style = ttk.Style(self)
