@@ -40,11 +40,12 @@ The apt-based apps also show up in Ubuntu's own Software Updater.
 ## Setup (fresh Ubuntu install)
 1. Install the panel's own dependencies:
    `sudo apt update && sudo apt install -y git python3-tk python3-apt wmctrl`
-2. Get the app into your home folder (clone or copy it to `~/ai-control-panel`), then make the scripts executable:
-   `chmod +x ~/ai-control-panel/ai_backend.sh ~/ai-control-panel/app.py`
-3. Let the helper run without a password prompt:
-   `echo "$USER ALL=(ALL) NOPASSWD: $HOME/ai-control-panel/ai_backend.sh" | sudo tee /etc/sudoers.d/ai-control-panel && sudo chmod 0440 /etc/sudoers.d/ai-control-panel`
-4. Add it to the app menu and dock: `~/ai-control-panel/packaging/install-desktop.sh`, then launch **Local AI Control Panel**. You can also run `python3 ~/ai-control-panel/app.py` directly.
+2. Clone the repo wherever you keep your projects (for example `~/github`) and run the remaining steps from inside it:
+   `mkdir -p ~/github && cd ~/github && git clone https://github.com/mcmrobin/ai-control-panel.git && cd ai-control-panel`
+   `chmod +x ai_backend.sh app.py packaging/install-desktop.sh`
+3. Let the helper run without a password prompt. The rule names the helper's exact path, so run this again if you ever move the folder:
+   `echo "$USER ALL=(ALL) NOPASSWD: $PWD/ai_backend.sh" | sudo tee /etc/sudoers.d/ai-control-panel && sudo chmod 0440 /etc/sudoers.d/ai-control-panel`
+4. Add it to the app menu and dock: `./packaging/install-desktop.sh` (also re-run after moving the folder), then launch **Local AI Control Panel**. You can also run `python3 app.py` directly.
 5. Open the **Software & Updates** tab and click **Install** on anything missing. A good order is Docker Engine, then Ollama, then Open WebUI, then Claude Desktop and VS Code.
 6. Pull a small model to get started, for example `ollama pull llama3.2:3b`, and open Open WebUI at <http://localhost:3000>.
 

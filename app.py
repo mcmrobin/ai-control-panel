@@ -10,7 +10,9 @@ from tkinter import ttk, messagebox
 
 import versions
 
-BACKEND = os.path.expanduser("~/ai-control-panel/ai_backend.sh")
+# The privileged helper lives next to this file, so the repo can sit anywhere.
+# Its exact path must match the sudoers rule (see README).
+BACKEND = os.path.join(os.path.dirname(os.path.realpath(__file__)), "ai_backend.sh")
 # Stock theme icon, also used by the .desktop launcher, so the dock and the
 # app grid show the same picture.
 ICON_NAME = "utilities-system-monitor"
