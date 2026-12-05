@@ -338,7 +338,8 @@ class AIControlApp(tk.Tk):
     # Items with their own install routine in ai_backend.sh (repo setup etc.);
     # other apt items are installed with the generic apt-install action.
     SPECIAL_INSTALL = {"docker": "docker-install", "ollama": "ollama-install", "webui": "webui-install",
-                       "claude": "claude-install", "vscode": "vscode-install", "gh": "gh-install"}
+                       "claude": "claude-install", "vscode": "vscode-install", "gh": "gh-install",
+                       "studio": "android-studio-install"}
 
     def software_action(self, item):
         info = self.sw_rows[item["key"]]["info"] or {}
@@ -348,7 +349,8 @@ class AIControlApp(tk.Tk):
             if item["kind"] == "apt":
                 args = ["apt-upgrade"] + list(dict.fromkeys([item["pkg"]] + pkgs))
             else:
-                args = {"ollama": ["ollama-update"], "webui": ["webui-update"]}[item["kind"]]
+                args = {"ollama": ["ollama-update"], "webui": ["webui-update"],
+                        "android-studio": ["android-studio-install"]}[item["kind"]]
         else:
             verb = "Install"
             if item["key"] in self.SPECIAL_INSTALL:
@@ -358,6 +360,13 @@ class AIControlApp(tk.Tk):
         detail = ""
         if item["kind"] == "apt" and verb == "Install":
             detail = "\n\nPackages: " + " ".join(pkgs)
+        elif item["kind"] == "android-studio":
+            detail = ("\n\nDownloads about 1.6 GB from Google, checks its SHA-256 and "
+                      "unpacks it to /opt/android-studio. Close Android Studio first. "
+                      "Your settings and Android SDK are kept.")
+            if verb == "Install":
+                detail += ("\n\nAlso installs USB debugging rules and adds you to the kvm "
+                           "group for the emulator (log out and back in for that to apply).")
         if not messagebox.askyesno(f"{verb} {item['name']}",
                                    f"{verb} {item['name']} now?{detail}\n\nThis can take a few minutes."):
             return

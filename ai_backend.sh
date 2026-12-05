@@ -98,6 +98,68 @@ Unattended-Upgrade::Origins-Pattern {
 EOF
 }
 
+# Android Studio: Google's official Linux tarball, unpacked to /opt and
+# replaced wholesale on update. Settings and the SDK live in the user's home
+# (~/.config/Google, ~/Android/Sdk) and are untouched.
+STUDIO_DIR=/opt/android-studio
+install_android_studio() {
+  if pgrep -f "^$STUDIO_DIR/(jbr|bin)/" >/dev/null; then
+    echo "Android Studio is running. Close it, then try again." >&2
+    exit 1
+  fi
+  apt-get install "${APT_OPTS[@]}" curl python3 cpu-checker android-udev-rules
+
+  # Version, URL and SHA-256 come from Google's download page (versions.py
+  # only accepts Google download hosts). Nothing is trusted from the caller.
+  local info version url sha cache tmp
+  info=$(python3 -I "$SCRIPT_DIR/versions.py" --android-studio-latest)
+  read -r version url sha <<<"$info"
+  [[ "$version" =~ ^[0-9.]+$ && "$sha" =~ ^[0-9a-f]{64}$ && "$url" == https://* ]] || {
+    echo "Could not read Android Studio download details: $info" >&2; exit 1; }
+
+  cache=/var/cache/ai-control-panel
+  mkdir -p "$cache"
+  echo "Downloading Android Studio $version"
+  curl -fL --retry 3 -o "$cache/android-studio.tar.gz" "$url"
+  echo "$sha  $cache/android-studio.tar.gz" | sha256sum -c - || {
+    rm -f "$cache/android-studio.tar.gz"; echo "Checksum mismatch, download discarded" >&2; exit 1; }
+
+  tmp=$(mktemp -d /opt/.android-studio-new.XXXXXX)
+  tar -xzf "$cache/android-studio.tar.gz" -C "$tmp"
+  rm -f "$cache/android-studio.tar.gz"
+  [ -d "$tmp/android-studio/bin" ] || { rm -rf "$tmp"; echo "Unexpected archive layout" >&2; exit 1; }
+  echo "$version" > "$tmp/android-studio/.ai-control-panel-version"
+  # Swap in the new version, then delete the old one.
+  rm -rf "$STUDIO_DIR.old"
+  [ -d "$STUDIO_DIR" ] && mv "$STUDIO_DIR" "$STUDIO_DIR.old"
+  mv "$tmp/android-studio" "$STUDIO_DIR"
+  rm -rf "$tmp" "$STUDIO_DIR.old"
+
+  # Launcher command and app-menu entry.
+  local exe="$STUDIO_DIR/bin/studio"
+  [ -x "$exe" ] || exe="$STUDIO_DIR/bin/studio.sh"
+  ln -sf "$exe" /usr/local/bin/android-studio
+  local icon="$STUDIO_DIR/bin/studio.svg"
+  [ -f "$icon" ] || icon="$STUDIO_DIR/bin/studio.png"
+  mkdir -p /usr/local/share/applications
+  cat > /usr/local/share/applications/android-studio.desktop <<EOF
+[Desktop Entry]
+Name=Android Studio
+Comment=The official IDE for Android development
+Exec=$exe %f
+Icon=$icon
+StartupWMClass=jetbrains-studio
+Terminal=false
+Type=Application
+Categories=Development;IDE;
+EOF
+
+  # Emulator hardware acceleration needs /dev/kvm; the kvm group grants it.
+  if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != root ] && getent group kvm >/dev/null; then
+    usermod -aG kvm "$SUDO_USER"
+  fi
+}
+
 case "$ACTION" in
   status)
     D_STATE=$(systemctl is-active docker 2>/dev/null || echo "inactive")
@@ -197,6 +259,9 @@ case "$ACTION" in
     setup_vscode_repo
     apt-get update -q
     apt-get install "${APT_OPTS[@]}" code
+    ;;
+  android-studio-install)
+    install_android_studio
     ;;
   ollama-install|ollama-update)
     # Ollama has no apt repo; its official installer is the native route and

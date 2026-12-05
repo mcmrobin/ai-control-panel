@@ -3,11 +3,13 @@
 Runs as the normal user (no root needed). Everything here is read-only:
 installs and upgrades go through ai_backend.sh under sudo.
 """
+import html
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.request
 
 try:
@@ -49,6 +51,9 @@ DEV_TOOLS = [
     {"key": "go", "name": "Go", "kind": "apt", "pkg": "golang-go"},
     {"key": "rust", "name": "Rust + Cargo", "kind": "apt", "pkg": "rustc",
      "pkgs": ["rustc", "cargo"]},
+    # Google's official Linux tarball, unpacked to /opt by ai_backend.sh.
+    {"key": "studio", "name": "Android Studio", "kind": "android-studio",
+     "launch": "android-studio"},
 ]
 
 ALL_ITEMS = SOFTWARE + DEV_TOOLS
@@ -245,6 +250,60 @@ def webui_info():
     return res
 
 
+# ------------------------------------------------------ Android Studio ----
+
+STUDIO_DIR = "/opt/android-studio"
+# Written by ai_backend.sh after installing: the version from Google's URL.
+STUDIO_MARKER = os.path.join(STUDIO_DIR, ".ai-control-panel-version")
+STUDIO_PAGE = "https://developer.android.com/studio"
+# Only Google's download hosts are accepted for the tarball.
+STUDIO_URL_RE = re.compile(
+    r"https://(?:edgedl\.me\.gvt1\.com|dl\.google\.com|redirector\.gvt1\.com)"
+    r"/android/studio/ide-zips/([0-9.]+)/android-studio-[a-z0-9.\-]+-linux\.tar\.gz")
+
+
+def android_studio_latest():
+    """Latest stable Linux build from Google's download page.
+
+    Returns {"version", "url", "sha256"}. The page's download table lists
+    each file followed by its size and SHA-256, which the backend verifies.
+    """
+    req = urllib.request.Request(STUDIO_PAGE, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        page = r.read().decode("utf-8", "replace")
+    m = STUDIO_URL_RE.search(page)
+    if not m:
+        raise RuntimeError("Linux download not found on " + STUDIO_PAGE)
+    url, version = m.group(0), m.group(1)
+    filename = url.rsplit("/", 1)[1]
+    # In the table: ...filename</td><td>1.6 GB</td><td>sha256</td>
+    text = html.unescape(re.sub(r"<[^>]+>", " ", page))
+    sm = re.search(re.escape(filename) + r"\s+[\d.]+\s*[GM]B\s+([0-9a-f]{64})\b", text)
+    if not sm:
+        raise RuntimeError("SHA-256 for " + filename + " not found on " + STUDIO_PAGE)
+    return {"version": version, "url": url, "sha256": sm.group(1)}
+
+
+def android_studio_info():
+    res = {"installed": None, "latest": None, "auto": False,
+           "auto_detail": "manual (Google's download; update from this panel)",
+           "update": False, "error": None}
+    if os.path.isdir(STUDIO_DIR):
+        try:
+            with open(STUDIO_MARKER) as f:
+                res["installed"] = f.read().strip()
+        except OSError:
+            res["installed"] = "unknown"  # installed by hand; Update reinstalls it
+    try:
+        res["latest"] = android_studio_latest()["version"]
+    except Exception as e:
+        res["error"] = f"could not read latest version: {e}"
+    if res["installed"] and res["latest"]:
+        res["update"] = (res["installed"] == "unknown"
+                         or _semver_tuple(res["latest"]) > _semver_tuple(res["installed"]))
+    return res
+
+
 def get_info(item, apt=None):
     try:
         if item["kind"] == "apt":
@@ -253,6 +312,8 @@ def get_info(item, apt=None):
             return ollama_info()
         if item["kind"] == "webui":
             return webui_info()
+        if item["kind"] == "android-studio":
+            return android_studio_info()
     except Exception as e:  # never let one bad check kill the panel
         return {"installed": None, "latest": None, "auto": False, "auto_detail": "",
                 "update": False, "error": str(e)}
@@ -271,6 +332,11 @@ def get_all(items=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--android-studio-latest"]:
+        # Used by ai_backend.sh: "<version> <url> <sha256>"
+        latest = android_studio_latest()
+        print(latest["version"], latest["url"], latest["sha256"])
+        sys.exit(0)
     for it in ALL_ITEMS:
         info = get_info(it)
         print(f'{it["name"]:22} {short_version(info["installed"], it.get("ver_re"))!s:10} '

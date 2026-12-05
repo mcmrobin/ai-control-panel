@@ -8,7 +8,7 @@ From one small window you can:
 
 - **Run local models:** install and control **Ollama** (the model runtime) and **Open WebUI** (a ChatGPT-style browser front end for your models), running in **Docker**.
 - **Work with Claude:** install **Claude Desktop** and **VS Code** and keep them up to date.
-- **Get a dev setup:** install the usual development tools (Git, GitHub CLI, C/C++ build tools, Python with pip and venv, Node.js with npm, Java, Go and Rust) in one click each.
+- **Get a dev setup:** install the usual development tools (Git, GitHub CLI, C/C++ build tools, Python with pip and venv, Node.js with npm, Java, Go, Rust and Android Studio) in one click each.
 - **Reach it from other machines:** switch Ollama and Open WebUI between *Local Only* and *Full Network* with one click, so other devices on your network can use the models on the laptop.
 - **Keep everything current:** see installed and latest versions, whether each piece updates itself, and update anything that's behind with one button.
 
@@ -36,6 +36,14 @@ The **Dev Tools** tab works the same way. Everything there comes from Ubuntu's a
 | Java (OpenJDK) | `default-jdk` |
 | Go | `golang-go` |
 | Rust + Cargo | `rustc`, `cargo` |
+| Android Studio | Google's official Linux download (see below) |
+
+**Android Studio** has no apt repo, so the panel installs Google's official Linux `.tar.gz` (64-bit Intel/AMD only). **Install** and **Update** read the current stable version, download link and SHA-256 from [developer.android.com/studio](https://developer.android.com/studio), check the download against that SHA-256, and unpack it to `/opt/android-studio`, replacing the old version. You also get an `android-studio` command and an app-menu entry. Settings and the Android SDK live in your home folder and are kept. Close Studio before updating. The first install also adds:
+- `android-udev-rules`, so phones connected over USB are recognised for debugging.
+- `cpu-checker` (run `kvm-ok` to confirm emulator acceleration).
+- Your user to the `kvm` group so the emulator can use hardware acceleration. Log out and back in once for this to apply.
+
+The Android SDK, `adb` and the emulator are downloaded by Studio's own setup wizard the first time you open it. Google recommends 16 GB of RAM if you use the emulator.
 
 ## Features
 - **Live service status:** watches `docker`, `ollama` and the `open-webui` container in real time.
