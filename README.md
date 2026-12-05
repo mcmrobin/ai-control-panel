@@ -8,6 +8,7 @@ From one small window you can:
 
 - **Run local models:** install and control **Ollama** (the model runtime) and **Open WebUI** (a ChatGPT-style browser front end for your models), running in **Docker**.
 - **Work with Claude:** install **Claude Desktop** and **VS Code** and keep them up to date.
+- **Get a dev setup:** install the usual development tools (Git, GitHub CLI, C/C++ build tools, Python with pip and venv, Node.js with npm, Java, Go and Rust) in one click each.
 - **Reach it from other machines:** switch Ollama and Open WebUI between *Local Only* and *Full Network* with one click, so other devices on your network can use the models on the laptop.
 - **Keep everything current:** see installed and latest versions, whether each piece updates itself, and update anything that's behind with one button.
 
@@ -23,11 +24,25 @@ Everything is installed the way Ubuntu would install it, so updates take as litt
 
 The apt-based apps also show up in Ubuntu's own Software Updater.
 
+The **Dev Tools** tab works the same way. Everything there comes from Ubuntu's archive, so security fixes install automatically. The exception is GitHub CLI, which comes from GitHub's official apt repo because Ubuntu's copy lags behind; when the panel installs it, it also adds that repo to unattended-upgrades.
+
+| Dev tool | Packages |
+|---|---|
+| Git | `git` |
+| GitHub CLI | `gh` (GitHub's apt repo) |
+| C/C++ build tools | `build-essential` (gcc, g++, make) |
+| Python 3 + pip/venv | `python3`, `python3-pip`, `python3-venv` |
+| Node.js + npm | `nodejs`, `npm` |
+| Java (OpenJDK) | `default-jdk` |
+| Go | `golang-go` |
+| Rust + Cargo | `rustc`, `cargo` |
+
 ## Features
 - **Live service status:** watches `docker`, `ollama` and the `open-webui` container in real time.
 - **One-click service controls:** start or stop Docker Engine, Ollama and Open WebUI without the terminal.
 - **Network access toggles:** switch Ollama (`:11434`) and Open WebUI (`:3000`) between Local Only (`127.0.0.1`) and Full Network (`0.0.0.0`). Docker volumes are kept.
 - **Software & Updates tab:** shows the installed version, latest version and auto-update status of each component, with **Install**, **Update** and **Open** buttons. **Check for updates** refreshes apt's package lists first.
+- **Dev Tools tab:** the same table for common development tools. A tool marked *(partial)* is installed but missing a companion package (for example pip), and **Install** adds what's missing. Hover a row to see full package versions and why auto-update is on or off.
 - **Single-instance lock:** stops a second window from opening (`fcntl.flock`) and brings the open one to the front (`wmctrl`).
 
 ## Project Structure

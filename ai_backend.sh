@@ -11,7 +11,15 @@ export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 # Software this helper may install/upgrade through apt.
-APT_WHITELIST=" docker.io claude-desktop code "
+APT_WHITELIST=" docker.io claude-desktop code git gh build-essential gcc python3 python3-pip python3-venv nodejs npm default-jdk golang-go rustc cargo "
+
+# Every remaining argument must be a whitelisted package name.
+check_pkgs() {
+  [ "$#" -gt 0 ] || { echo "No packages given" >&2; exit 1; }
+  for p in "$@"; do
+    case "$APT_WHITELIST" in *" $p "*) ;; *) echo "Package not allowed: $p" >&2; exit 1 ;; esac
+  done
+}
 
 webui_net_mode() {
   local info
@@ -67,6 +75,25 @@ EOF
 // Managed by ai-control-panel: auto-update VS Code from Microsoft's repo.
 Unattended-Upgrade::Origins-Pattern {
 	"origin=code stable,archive=stable,site=packages.microsoft.com";
+};
+EOF
+}
+
+setup_gh_repo() {
+  # GitHub CLI's official apt repo (as documented at github.com/cli/cli).
+  apt-get install "${APT_OPTS[@]}" wget
+  mkdir -p -m 755 /etc/apt/keyrings
+  wget -qO /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg
+  chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  if ! grep -rqs "cli.github.com/packages" /etc/apt/sources.list.d/; then
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list
+  fi
+  # Let unattended-upgrades keep gh current too.
+  cat > /etc/apt/apt.conf.d/52ai-control-panel-gh <<'EOF'
+// Managed by ai-control-panel: auto-update GitHub CLI from GitHub's repo.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=gh,codename=stable,site=cli.github.com";
 };
 EOF
 }
@@ -140,9 +167,21 @@ case "$ACTION" in
     apt-get update -q
     ;;
   apt-upgrade)
-    case "$APT_WHITELIST" in *" $MODE "*) ;; *) echo "Package not allowed: $MODE" >&2; exit 1 ;; esac
+    shift
+    check_pkgs "$@"
     apt-get update -q
-    apt-get install --only-upgrade "${APT_OPTS[@]}" "$MODE"
+    apt-get install --only-upgrade "${APT_OPTS[@]}" "$@"
+    ;;
+  apt-install)
+    shift
+    check_pkgs "$@"
+    apt-get update -q
+    apt-get install "${APT_OPTS[@]}" "$@"
+    ;;
+  gh-install)
+    setup_gh_repo
+    apt-get update -q
+    apt-get install "${APT_OPTS[@]}" gh
     ;;
   docker-install)
     apt-get update -q

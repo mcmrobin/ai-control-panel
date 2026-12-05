@@ -30,6 +30,42 @@ SOFTWARE = [
     {"key": "vscode", "name": "VS Code", "kind": "apt", "pkg": "code", "launch": "code"},
 ]
 
+# Common development tools, all native apt packages. "pkg" is the package
+# whose version is shown; "pkgs" (default: [pkg]) is what Install/Update act on.
+# Everything comes from Ubuntu's archive except GitHub CLI, which uses
+# GitHub's official apt repo (the Ubuntu one lags far behind).
+DEV_TOOLS = [
+    {"key": "git", "name": "Git", "kind": "apt", "pkg": "git"},
+    {"key": "gh", "name": "GitHub CLI", "kind": "apt", "pkg": "gh"},
+    {"key": "build", "name": "C/C++ build tools", "kind": "apt", "pkg": "gcc",
+     "pkgs": ["build-essential"]},
+    {"key": "python", "name": "Python 3 + pip/venv", "kind": "apt", "pkg": "python3",
+     "pkgs": ["python3", "python3-pip", "python3-venv"]},
+    {"key": "node", "name": "Node.js + npm", "kind": "apt", "pkg": "nodejs",
+     "pkgs": ["nodejs", "npm"]},
+    # default-jdk's version is "2:1.<java version>-N"
+    {"key": "java", "name": "Java (OpenJDK)", "kind": "apt", "pkg": "default-jdk",
+     "ver_re": r"1\.(\d+)"},
+    {"key": "go", "name": "Go", "kind": "apt", "pkg": "golang-go"},
+    {"key": "rust", "name": "Rust + Cargo", "kind": "apt", "pkg": "rustc",
+     "pkgs": ["rustc", "cargo"]},
+]
+
+ALL_ITEMS = SOFTWARE + DEV_TOOLS
+
+
+def short_version(v, ver_re=None):
+    """Upstream part of a version for display: "1:2.53.0-1ubuntu1.2" -> "2.53.0"."""
+    if not v:
+        return v
+    v = v.split(":", 1)[-1]  # drop Debian epoch
+    if ver_re:
+        m = re.search(ver_re, v)
+        if m:
+            return m.group(1)
+    m = re.match(r"\d+(?:\.\d+)*", v)
+    return m.group(0) if m else v
+
 
 def _norm(v):
     return v.lstrip("vV").strip() if v else v
@@ -109,42 +145,71 @@ def _origin_matches(pf, allowed, patterns):
     return False
 
 
-def apt_info(pkg_name):
-    res = {"installed": None, "latest": None, "auto": False,
-           "auto_detail": "", "update": False, "error": None}
+class AptCache:
+    """apt's package cache, opened once per check (opening takes ~0.5 s)."""
+
+    def __init__(self):
+        apt_pkg.init_config()
+        apt_pkg.init_system()
+        self.cache = apt_pkg.Cache(None)
+        self.depcache = apt_pkg.DepCache(self.cache)
+        self.rules = _unattended_rules()
+
+    def versions(self, name):
+        """(installed, candidate, candidate's repo files) for a package."""
+        try:
+            pkg = self.cache[name]
+        except KeyError:
+            return None, None, []
+        cur = pkg.current_ver
+        cand = self.depcache.get_candidate_ver(pkg)
+        # Real repo files for the candidate (ignore /var/lib/dpkg/status)
+        files = [pf for pf, _ in (cand.file_list if cand else [])
+                 if pf.archive != "now" and pf.index_type != "Debian dpkg status file"]
+        return cur, cand, files
+
+
+def apt_info(item, apt=None):
+    pkg_name = item["pkg"]
+    res = {"installed": None, "latest": None, "auto": False, "auto_detail": "",
+           "update": False, "error": None, "missing": []}
     if apt_pkg is None:
         res["error"] = "python3-apt missing"
         return res
-    apt_pkg.init_config()
-    apt_pkg.init_system()
-    cache = apt_pkg.Cache(None)
-    depcache = apt_pkg.DepCache(cache)
-    try:
-        pkg = cache[pkg_name]
-    except KeyError:
-        res["auto_detail"] = "repo not configured"
-        return res
-    cur = pkg.current_ver
-    cand = depcache.get_candidate_ver(pkg)
+    apt = apt or AptCache()
+    cur, cand, files = apt.versions(pkg_name)
+    if cur is None and cand is None and not files:
+        try:
+            apt.cache[pkg_name]
+        except KeyError:
+            res["auto_detail"] = "repo not configured"
+            return res
     res["installed"] = cur.ver_str if cur else None
-
-    # Real repo files for the candidate (ignore /var/lib/dpkg/status)
-    files = [pf for pf, _ in (cand.file_list if cand else [])
-             if pf.archive != "now" and pf.index_type != "Debian dpkg status file"]
     res["latest"] = cand.ver_str if (cand and files) else res["installed"]
-    if cur and cand and files:
-        res["update"] = apt_pkg.version_compare(cand.ver_str, cur.ver_str) > 0
 
-    enabled, allowed, patterns, blacklist = _unattended_rules()
+    # Extra packages that make up this item (e.g. pip/venv for Python): an
+    # update to any of them counts, and missing ones are offered for install.
+    for name in dict.fromkeys([pkg_name] + item.get("pkgs", [])):
+        c, n, f = apt.versions(name)
+        if c is None:
+            res["missing"].append(name)
+        elif n and f and apt_pkg.version_compare(n.ver_str, c.ver_str) > 0:
+            res["update"] = True
+
+    enabled, allowed, patterns, blacklist = apt.rules
+    matched = [pf for pf in files if _origin_matches(pf, allowed, patterns)]
     if not files:
         res["auto_detail"] = "apt lists not refreshed - click Check for updates"
     elif not enabled:
         res["auto_detail"] = "unattended-upgrades disabled"
     elif any(re.fullmatch(b, pkg_name) for b in blacklist):
         res["auto_detail"] = "blacklisted in unattended-upgrades"
-    elif any(_origin_matches(pf, allowed, patterns) for pf in files):
+    elif matched:
         res["auto"] = True
-        res["auto_detail"] = "unattended-upgrades (daily)"
+        if all(pf.origin == "Ubuntu" for pf in matched):
+            res["auto_detail"] = "security updates via unattended-upgrades (daily)"
+        else:
+            res["auto_detail"] = "unattended-upgrades (daily)"
     else:
         res["auto_detail"] = "repo not in unattended-upgrades"
     return res
@@ -180,10 +245,10 @@ def webui_info():
     return res
 
 
-def get_info(item):
+def get_info(item, apt=None):
     try:
         if item["kind"] == "apt":
-            return apt_info(item["pkg"])
+            return apt_info(item, apt)
         if item["kind"] == "ollama":
             return ollama_info()
         if item["kind"] == "webui":
@@ -193,6 +258,21 @@ def get_info(item):
                 "update": False, "error": str(e)}
 
 
+def get_all(items=None):
+    """Check every item, sharing one apt cache. Returns {key: info}."""
+    items = items or ALL_ITEMS
+    apt = None
+    if apt_pkg is not None:
+        try:
+            apt = AptCache()
+        except Exception:
+            apt = None
+    return {it["key"]: get_info(it, apt) for it in items}
+
+
 if __name__ == "__main__":
-    for it in SOFTWARE:
-        print(it["name"], get_info(it))
+    for it in ALL_ITEMS:
+        info = get_info(it)
+        print(f'{it["name"]:22} {short_version(info["installed"], it.get("ver_re"))!s:10} '
+              f'{short_version(info["latest"], it.get("ver_re"))!s:10} auto={info["auto"]} '
+              f'update={info["update"]} missing={info.get("missing")}')

@@ -49,6 +49,9 @@ class AIControlApp(tk.Tk):
 
         self.sw_rows = {}
         self.sw_checking = False
+        self.check_buttons = []
+        self.checked_labels = []
+        self.table_notes = []
         self.webui_state = "unknown"
 
         self.setup_styles()
@@ -60,12 +63,13 @@ class AIControlApp(tk.Tk):
     def fit_window(self):
         """Size the window to its content once, then keep it fixed.
 
-        The table has fixed column widths, so its natural width is known now;
-        wrap the note to it and lock the size so later status messages can't
-        stretch the window.
+        The tables have fixed column widths, so their natural width is known
+        now; wrap the notes to it and lock the size so later status messages
+        can't stretch the window.
         """
         self.update_idletasks()
-        self.sw_note.config(wraplength=self.sw_card.winfo_reqwidth() - 4)
+        for card, note in self.table_notes:
+            note.config(wraplength=card.winfo_reqwidth() - 4)
         self.update_idletasks()
         self.geometry(f"{self.winfo_reqwidth()}x{self.winfo_reqheight()}")
 
@@ -116,9 +120,20 @@ class AIControlApp(tk.Tk):
         self.notebook.pack(fill="both", expand=True, padx=12)
         services = ttk.Frame(self.notebook, style="Page.TFrame", padding=(0, 6))
         software = ttk.Frame(self.notebook, style="Page.TFrame", padding=(0, 6))
+        devtools = ttk.Frame(self.notebook, style="Page.TFrame", padding=(0, 6))
         self.notebook.add(services, text="Services")
         self.notebook.add(software, text="Software & Updates")
-        self.build_software_tab(software)
+        self.notebook.add(devtools, text="Dev Tools")
+        self.build_software_tab(
+            software, versions.SOFTWARE,
+            "Auto-update = kept current by Ubuntu's unattended-upgrades (daily). "
+            "Hover a row for details. Apps are installed from their official apt "
+            "repos where one exists, so Ubuntu's Software Updater handles them too.")
+        self.build_software_tab(
+            devtools, versions.DEV_TOOLS,
+            "Common development tools, installed as Ubuntu packages (GitHub CLI from "
+            "GitHub's official repo). Security fixes install automatically; other "
+            "updates show here and in Software Updater. Hover a row for details.")
 
         # --- DOCKER CARD ---
         self.docker_card = ttk.Frame(services, style="Card.TFrame", padding=12)
@@ -190,21 +205,23 @@ class AIControlApp(tk.Tk):
         ttk.Radiobutton(net_w, text="Full Network (0.0.0.0:3000)", variable=self.webui_net_var, value="network",
                         command=lambda: self.exec_backend(["webui-net", "network"])).pack(side="left")
 
-    # ------------------------------------------------ Software & Updates ----
+    # ------------------------------------------- Software & Dev Tools tabs ----
 
-    def build_software_tab(self, page):
+    def build_software_tab(self, page, items, note_text):
+        """A table of installable items with versions, auto-update and actions."""
         card = ttk.Frame(page, style="Card.TFrame", padding=12)
         card.pack(fill="x", padx=8, pady=6)
 
         cols = ["Software", "Installed", "Latest", "Auto-update", ""]
         for c, title in enumerate(cols):
             ttk.Label(card, text=title, style="Head.TLabel").grid(row=0, column=c, sticky="w", padx=4, pady=(0, 6))
-        # Fixed widths (in characters) so long names and Debian version strings
-        # such as "29.1.3-0ubuntu4.1" are never cut off, and the table doesn't
-        # jump around when versions arrive after the background check.
-        col_chars = {0: 15, 1: 19, 2: 19, 3: 6}
+        # Fixed widths (in characters) so names and versions are never cut off
+        # and the table doesn't jump around when versions arrive. Versions are
+        # shown short ("29.1.3"); hover for the full package version.
+        col_chars = {0: 19, 1: 16, 2: 16, 3: 6}
 
-        for r, item in enumerate(versions.SOFTWARE, start=1):
+        for r, item in enumerate(items, start=1):
+            key = item["key"]
             name = ttk.Label(card, text=item["name"], style="CardTitle.TLabel", width=col_chars[0])
             name.grid(row=r, column=0, sticky="w", padx=4, pady=4)
             inst = ttk.Label(card, text="…", style="Info.TLabel", width=col_chars[1])
@@ -213,8 +230,9 @@ class AIControlApp(tk.Tk):
             latest.grid(row=r, column=2, sticky="w", padx=4)
             auto = ttk.Label(card, text="…", style="Info.TLabel", width=col_chars[3])
             auto.grid(row=r, column=3, sticky="w", padx=4)
-            auto.bind("<Enter>", lambda e, k=item["key"]: self.show_auto_detail(k))
-            auto.bind("<Leave>", lambda e: self.footer_lbl.config(text="Ready") if not self.busy else None)
+            for w in (name, inst, latest, auto):
+                w.bind("<Enter>", lambda e, k=key: self.show_detail(k))
+                w.bind("<Leave>", lambda e: self.footer_lbl.config(text="Ready") if not self.busy else None)
 
             btns = tk.Frame(card, bg="#2a2a3c")
             btns.grid(row=r, column=4, sticky="e", padx=4)
@@ -226,31 +244,40 @@ class AIControlApp(tk.Tk):
                 launch = tk.Button(btns, text="Open", bg="#89b4fa", fg="#11111b", relief="flat", width=5,
                                    command=lambda cmd=item["launch"]: self.launch_app(cmd))
                 launch.pack(side="right", padx=2)
-            self.sw_rows[item["key"]] = {"installed": inst, "latest": latest, "auto": auto,
-                                         "action": action, "launch": launch, "info": None}
+            self.sw_rows[key] = {"item": item, "installed": inst, "latest": latest, "auto": auto,
+                                 "action": action, "launch": launch, "info": None}
 
         bar = tk.Frame(page, bg="#1e1e2e")
         bar.pack(fill="x", padx=8, pady=(6, 0))
-        self.btn_check = tk.Button(bar, text="Check for updates", bg="#89b4fa", fg="#11111b", relief="flat",
-                                   command=self.check_for_updates)
-        self.btn_check.pack(side="left")
-        self.sw_checked_lbl = ttk.Label(bar, text="", style="Sub.TLabel")
-        self.sw_checked_lbl.pack(side="left", padx=10)
+        btn = tk.Button(bar, text="Check for updates", bg="#89b4fa", fg="#11111b", relief="flat",
+                        command=self.check_for_updates)
+        btn.pack(side="left")
+        checked = ttk.Label(bar, text="", style="Sub.TLabel")
+        checked.pack(side="left", padx=10)
         # Start narrow so the note never drives the window width; the table does.
-        self.sw_card = card
-        self.sw_note = note = ttk.Label(page, style="Sub.TLabel", justify="left", wraplength=300,
-                         text="Auto-update = kept current by Ubuntu's unattended-upgrades (daily). "
-                              "Hover an entry for details. Apps are installed from their official apt "
-                              "repos where one exists, so Ubuntu's Software Updater handles them too.")
+        note = ttk.Label(page, style="Sub.TLabel", justify="left", wraplength=300, text=note_text)
         note.pack(fill="x", padx=10, pady=(10, 0))
+        self.check_buttons.append(btn)
+        self.checked_labels.append(checked)
+        self.table_notes.append((card, note))
 
-    def show_auto_detail(self, key):
-        info = self.sw_rows[key]["info"]
-        if info and not self.busy:
-            detail = info.get("auto_detail") or ""
-            if info.get("error"):
-                detail = f"{detail} — {info['error']}" if detail else info["error"]
-            self.footer_lbl.config(text=detail)
+    def show_detail(self, key):
+        row = self.sw_rows[key]
+        info = row["info"]
+        if not info or self.busy:
+            return
+        parts = []
+        if info.get("installed"):
+            parts.append(f"installed {info['installed']}")
+        if info.get("latest") and info.get("latest") != info.get("installed"):
+            parts.append(f"latest {info['latest']}")
+        if info.get("missing") and info.get("installed"):
+            parts.append("missing: " + ", ".join(info["missing"]))
+        if info.get("auto_detail"):
+            parts.append(f"auto-update: {info['auto_detail']}")
+        if info.get("error"):
+            parts.append(info["error"])
+        self.footer_lbl.config(text=" · ".join(parts))
 
     def check_versions(self):
         """Read installed/latest versions in a background thread."""
@@ -259,27 +286,33 @@ class AIControlApp(tk.Tk):
         self.sw_checking = True
 
         def worker():
-            results = {it["key"]: versions.get_info(it) for it in versions.SOFTWARE}
+            results = versions.get_all()
             self.after(0, lambda: self.on_versions(results))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def on_versions(self, results):
         self.sw_checking = False
-        for item in versions.SOFTWARE:
-            key = item["key"]
-            row, info = self.sw_rows[key], results[key]
+        for key, row in self.sw_rows.items():
+            item, info = row["item"], results[key]
             row["info"] = info
+            ver_re = item.get("ver_re")
             installed = info.get("installed")
+            partial = bool(installed and info.get("missing"))
             if installed:
-                row["installed"].config(text=installed, style="Info.TLabel")
+                text = versions.short_version(installed, ver_re) + (" (partial)" if partial else "")
+                row["installed"].config(text=text, style="Warn.TLabel" if partial else "Info.TLabel")
             elif key == "webui" and info.get("error"):
                 row["installed"].config(text="(stopped)", style="Info.TLabel")
             else:
                 row["installed"].config(text="not installed", style="StatusOff.TLabel")
 
-            latest = info.get("latest") or "—"
-            row["latest"].config(text=latest, style="Warn.TLabel" if info.get("update") else "Info.TLabel")
+            latest = info.get("latest")
+            latest_text = versions.short_version(latest, ver_re) if latest else "—"
+            if (info.get("update") and installed
+                    and latest_text == versions.short_version(installed, ver_re)):
+                latest_text += " (new build)"  # same upstream version, new package revision
+            row["latest"].config(text=latest_text, style="Warn.TLabel" if info.get("update") else "Info.TLabel")
             row["auto"].config(text="● Yes" if info.get("auto") else "● No",
                                style="Ok.TLabel" if info.get("auto") else "Warn.TLabel")
 
@@ -288,30 +321,45 @@ class AIControlApp(tk.Tk):
                 btn.config(text="Update", state="normal", bg="#f9e2af")
             elif key == "webui" and not installed and self.webui_state != "missing":
                 btn.config(text="—", state="disabled", bg="#45475a")  # stopped: start it to read version
-            elif not installed:
+            elif not installed or partial:
                 btn.config(text="Install", state="normal", bg="#a6e3a1")
             else:
                 btn.config(text="Up to date", state="disabled", bg="#45475a")
             if row["launch"]:
                 row["launch"].config(state="normal" if installed else "disabled")
-        self.sw_checked_lbl.config(text=time.strftime("Last checked %H:%M"))
+        stamp = time.strftime("Last checked %H:%M")
+        for lbl in self.checked_labels:
+            lbl.config(text=stamp)
 
     def check_for_updates(self):
         # Refresh apt's package lists first so apt-based "Latest" is current.
         self.exec_backend(["apt-refresh"], label="Refreshing package lists")
 
+    # Items with their own install routine in ai_backend.sh (repo setup etc.);
+    # other apt items are installed with the generic apt-install action.
+    SPECIAL_INSTALL = {"docker": "docker-install", "ollama": "ollama-install", "webui": "webui-install",
+                       "claude": "claude-install", "vscode": "vscode-install", "gh": "gh-install"}
+
     def software_action(self, item):
         info = self.sw_rows[item["key"]]["info"] or {}
+        pkgs = item.get("pkgs", [item.get("pkg")])
         if info.get("update"):
             verb = "Update"
-            args = {"apt": ["apt-upgrade", item.get("pkg", "")],
-                    "ollama": ["ollama-update"], "webui": ["webui-update"]}[item["kind"]]
+            if item["kind"] == "apt":
+                args = ["apt-upgrade"] + list(dict.fromkeys([item["pkg"]] + pkgs))
+            else:
+                args = {"ollama": ["ollama-update"], "webui": ["webui-update"]}[item["kind"]]
         else:
             verb = "Install"
-            args = [{"docker": "docker-install", "ollama": "ollama-install", "webui": "webui-install",
-                     "claude": "claude-install", "vscode": "vscode-install"}[item["key"]]]
+            if item["key"] in self.SPECIAL_INSTALL:
+                args = [self.SPECIAL_INSTALL[item["key"]]]
+            else:
+                args = ["apt-install"] + pkgs
+        detail = ""
+        if item["kind"] == "apt" and verb == "Install":
+            detail = "\n\nPackages: " + " ".join(pkgs)
         if not messagebox.askyesno(f"{verb} {item['name']}",
-                                   f"{verb} {item['name']} now?\n\nThis can take a few minutes."):
+                                   f"{verb} {item['name']} now?{detail}\n\nThis can take a few minutes."):
             return
         self.exec_backend(args, label=f"{'Updating' if verb == 'Update' else 'Installing'} {item['name']}")
 
@@ -329,7 +377,8 @@ class AIControlApp(tk.Tk):
             return
         self.busy = True
         self.footer_lbl.config(text=f"{label or 'Applying: ' + ' '.join(args)}... Please wait.")
-        self.btn_check.config(state="disabled")
+        for b in self.check_buttons:
+            b.config(state="disabled")
 
         def worker():
             res = subprocess.run(["sudo", "-n", BACKEND] + args, capture_output=True, text=True)
@@ -339,7 +388,8 @@ class AIControlApp(tk.Tk):
 
     def on_exec_done(self, res):
         self.busy = False
-        self.btn_check.config(state="normal")
+        for b in self.check_buttons:
+            b.config(state="normal")
         if res.returncode != 0:
             err = (res.stderr or res.stdout or "Unknown error").strip()
             messagebox.showerror("Action Failed", err[-2000:])
