@@ -19,26 +19,40 @@ except ImportError:  # python3-apt ships with Ubuntu, but don't crash without it
 
 USER_AGENT = "ai-control-panel"
 
-# kind: how the software is installed and updated.
-#   apt    - Debian package from an apt repo (Ubuntu archive or vendor repo)
-#   ollama - official install script into /usr/local, versions from GitHub
-#   webui  - Docker image, versions from GitHub releases
-SOFTWARE = [
+# Everything the panel can install, grouped the way the GUI shows it (one
+# tab per group):
+#   AI_STACK  - what runs the local models (also controlled on Services)
+#   APPS      - desktop applications; each has an Open button ("launch")
+#   DEV_TOOLS - command-line languages and tools
+#
+# kind: how an item is installed and updated.
+#   apt            - Debian package from an apt repo (Ubuntu archive or vendor repo)
+#   ollama         - official install script into /usr/local, versions from GitHub
+#   webui          - Docker image, versions from GitHub releases
+#   android-studio - Google's official Linux tarball, unpacked to /opt
+#   aws-cli        - AWS's official installer, in your home folder (no sudo)
+# For apt items, "pkg" is the package whose version is shown and "pkgs"
+# (default: [pkg]) is what Install/Update act on.
+AI_STACK = [
     {"key": "docker", "name": "Docker Engine", "kind": "apt", "pkg": "docker.io"},
     {"key": "ollama", "name": "Ollama", "kind": "ollama"},
     {"key": "webui", "name": "Open WebUI", "kind": "webui"},
+]
+
+APPS = [
     {"key": "claude", "name": "Claude Desktop", "kind": "apt", "pkg": "claude-desktop",
      "launch": "claude-desktop"},
     {"key": "vscode", "name": "VS Code", "kind": "apt", "pkg": "code", "launch": "code"},
+    {"key": "studio", "name": "Android Studio", "kind": "android-studio",
+     "launch": "android-studio"},
 ]
 
-# Common development tools, all native apt packages. "pkg" is the package
-# whose version is shown; "pkgs" (default: [pkg]) is what Install/Update act on.
-# Everything comes from Ubuntu's archive except GitHub CLI, which uses
-# GitHub's official apt repo (the Ubuntu one lags far behind).
+# From Ubuntu's archive except GitHub CLI (GitHub's official apt repo; the
+# Ubuntu one lags far behind) and AWS CLI (AWS's official installer).
 DEV_TOOLS = [
     {"key": "git", "name": "Git", "kind": "apt", "pkg": "git"},
     {"key": "gh", "name": "GitHub CLI", "kind": "apt", "pkg": "gh"},
+    {"key": "aws", "name": "AWS CLI", "kind": "aws-cli"},
     {"key": "build", "name": "C/C++ build tools", "kind": "apt", "pkg": "gcc",
      "pkgs": ["build-essential"]},
     {"key": "python", "name": "Python 3 + pip/venv", "kind": "apt", "pkg": "python3",
@@ -51,12 +65,9 @@ DEV_TOOLS = [
     {"key": "go", "name": "Go", "kind": "apt", "pkg": "golang-go"},
     {"key": "rust", "name": "Rust + Cargo", "kind": "apt", "pkg": "rustc",
      "pkgs": ["rustc", "cargo"]},
-    # Google's official Linux tarball, unpacked to /opt by ai_backend.sh.
-    {"key": "studio", "name": "Android Studio", "kind": "android-studio",
-     "launch": "android-studio"},
 ]
 
-ALL_ITEMS = SOFTWARE + DEV_TOOLS
+ALL_ITEMS = AI_STACK + APPS + DEV_TOOLS
 
 
 def short_version(v, ver_re=None):
@@ -304,6 +315,48 @@ def android_studio_info():
     return res
 
 
+# ------------------------------------------------------------- AWS CLI ----
+
+# AWS's installer run as you, the way AWS documents a no-sudo install. The
+# panel installs and updates this copy; ~/.local/bin comes first in PATH.
+AWS_DIR = os.path.expanduser("~/.local/aws-cli")
+AWS_BIN = os.path.expanduser("~/.local/bin/aws")
+AWS_CHANGELOG = "https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst"
+
+
+def aws_cli_latest():
+    """Newest v2 release: the first version heading in AWS's changelog."""
+    req = urllib.request.Request(AWS_CHANGELOG, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        head = r.read(4096).decode("utf-8", "replace")
+    m = re.search(r"^(2\.\d+\.\d+)\s*$", head, re.M)
+    return m.group(1) if m else None
+
+
+def aws_cli_info():
+    res = {"installed": None, "latest": None, "auto": False,
+           "auto_detail": "manual (AWS's installer, in ~/.local; update from this panel)",
+           "update": False, "error": None}
+    # The installer's "current" link names the version without running aws.
+    cur = os.path.join(AWS_DIR, "v2", "current")
+    if os.path.islink(cur):
+        res["installed"] = os.path.basename(os.path.realpath(cur))
+    else:
+        exe = AWS_BIN if os.path.exists(AWS_BIN) else shutil.which("aws")
+        if exe:
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True)
+            m = re.search(r"aws-cli/([\d.]+)", out.stdout + out.stderr)
+            res["installed"] = m.group(1) if m else "unknown"
+            res["auto_detail"] += f"; found {exe}, Install adds the panel's copy"
+    try:
+        res["latest"] = aws_cli_latest()
+    except Exception as e:
+        res["error"] = f"could not read latest version: {e}"
+    if res["installed"] and res["latest"] and os.path.islink(cur):
+        res["update"] = _semver_tuple(res["latest"]) > _semver_tuple(res["installed"])
+    return res
+
+
 def get_info(item, apt=None):
     try:
         if item["kind"] == "apt":
@@ -314,6 +367,8 @@ def get_info(item, apt=None):
             return webui_info()
         if item["kind"] == "android-studio":
             return android_studio_info()
+        if item["kind"] == "aws-cli":
+            return aws_cli_info()
     except Exception as e:  # never let one bad check kill the panel
         return {"installed": None, "latest": None, "auto": False, "auto_detail": "",
                 "update": False, "error": str(e)}

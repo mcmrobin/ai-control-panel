@@ -4,7 +4,12 @@
 set -e
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HOME/.local/bin/ai-control-panel"
-DESKTOP_FILE="$HOME/.local/share/applications/ai-control-panel.desktop"
+# Named after the app's ID (APP_ID in ui/common.py) so GNOME matches the
+# window to this launcher and shows its icon in the dock.
+APP_ID="io.github.mcmrobin.AIControlPanel"
+DESKTOP_FILE="$HOME/.local/share/applications/$APP_ID.desktop"
+# Launcher name used before the GTK 4 version.
+rm -f "$HOME/.local/share/applications/ai-control-panel.desktop"
 
 # A small wrapper with a fixed path. The launcher always runs this, so moving
 # the repo only changes the wrapper, never the .desktop entry (which GNOME
@@ -16,10 +21,10 @@ WRAPPER
 
 NEW_ENTRY="[Desktop Entry]
 Name=Local AI Control Panel
-Comment=Manage local AI services, Claude Desktop and VS Code
+Comment=Run local AI models and set up a development laptop
 Exec=$BIN
 Icon=utilities-system-monitor
-StartupWMClass=ai-control-panel
+StartupWMClass=$APP_ID
 Terminal=false
 Type=Application
 Categories=System;Utility;"
