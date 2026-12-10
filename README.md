@@ -8,6 +8,7 @@ From one window you can:
 
 - **See what this laptop can run:** the panel reads the processor, memory, graphics card and disk, and works out which model sizes will be fast, which will run, and which won't fit.
 - **Find and download models:** browse Ollama's library filtered to what runs well on this machine, and download or delete models with one click.
+- **Track what you spend:** see AWS and Claude costs in one place across several accounts of each, with a breakdown, projections for this month and next, and AWS budgets and billing alarms that need attention.
 - **Run local models:** install and control **Ollama** (the model runtime) and **Open WebUI** (a ChatGPT-style browser front end for your models), running in **Docker**.
 - **Work with Claude and build apps:** install **Claude Desktop**, **VS Code** and **Android Studio** and keep them up to date.
 - **Get a dev setup:** install the usual languages and tools (Git, GitHub CLI, AWS CLI, C/C++ build tools, Python with pip and venv, Node.js with npm, Java, Go and Rust) in one click each.
@@ -16,7 +17,7 @@ From one window you can:
 
 ## What's in the panel
 
-A sidebar with **This Machine**, **Services** and **Models**, then the software pages (**AI Stack**, **Apps**, **Dev Tools**). The software pages share one layout: installed version, latest version, whether it updates automatically, and an **Install** or **Update** button. The window resizes, and in a narrow window the sidebar folds away.
+A sidebar with **This Machine**, **Services**, **Models** and **Spending**, then the software pages (**AI Stack**, **Apps**, **Dev Tools**). The software pages share one layout: installed version, latest version, whether it updates automatically, and an **Install** or **Update** button. The window resizes, and in a narrow window the sidebar folds away.
 
 ### This Machine
 Processor, memory, graphics, free space where Ollama keeps models, and the laptop's network address. It's read every time the panel starts, so the same panel on another laptop describes that laptop.
@@ -36,6 +37,17 @@ Everything is installed the way Ubuntu would install it, so updates take as litt
 
 ### Services
 Start or stop Docker Engine, Ollama and Open WebUI, and switch Ollama (`:11434`) and Open WebUI (`:3000`) between Local Only (`127.0.0.1`) and Full Network (`0.0.0.0`). Docker volumes are kept. Status updates live.
+
+### Spending
+Your AWS and Claude costs together, for as many accounts of each as you add:
+- **This month:** spent so far, projected for the month, and an estimate for next month, in US dollars before tax.
+- **Needs attention:** AWS budgets that are over their limit, have an alert firing or are forecast to go over, and CloudWatch billing alarms that are firing.
+- **Where it goes:** each account's cost; open one for its AWS services, or its Claude plan and API cost by model.
+- **Budgets and alarms:** every AWS budget with how much of it is used, and every billing alarm.
+
+**AWS accounts** are read with the AWS CLI, one CLI profile per account. Add a profile you're already signed in to, or **New sign-in** to run `aws login`, which signs you in in the browser; the panel never sees AWS credentials. The sign-in needs read access to Cost Explorer, Budgets and CloudWatch alarms. Cost Explorer charges $0.01 per request (about 2 per account per read), so its numbers are cached for 6 hours and re-read only when you press **Refresh** or open the page after that. Projections use AWS's own forecast; an account with under about a month of history can't be forecast, so the panel uses the recent daily rate instead (a monthly fee that posts as one charge doesn't skew it).
+
+**Claude accounts:** Pro, Max and Team plans have no billing API, so you enter the plan, price, billing period and renewal date once (as shown at claude.ai under Settings, then Billing). If the account's organization also uses the Claude API, add an Admin API key from the Claude Console; the panel then reads actual API cost from Anthropic's Usage and Cost Analytics API, which runs 4 to 24 hours behind. Keys are stored in your GNOME keyring, not in a file. Account settings are in `~/.config/ai-control-panel/finance.json`.
 
 ### AI Stack
 What runs your local models.
@@ -87,9 +99,10 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 
 ## Project Structure
 - `app.py`: starts the GTK 4 / libadwaita app. Launching it again brings the open window to the front.
-- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `software.py`).
+- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `finance.py`, `software.py`).
 - `hardware.py`: reads the processor, memory, graphics cards, the GPUs Ollama uses, and free disk. Run it on its own to print them.
 - `catalog.py`: reads Ollama's library, rates each model for this machine, and downloads and deletes models through Ollama's API. Run it on its own to print the top of the list.
+- `finance.py`: reads AWS costs, forecasts, budgets and billing alarms through the AWS CLI, and Claude plan and API costs. Changes nothing in your accounts. Run it on its own to print what it reads.
 - `versions.py`: reads installed and latest versions and the auto-update status. Runs as your user and changes nothing.
 - `ai_backend.sh`: privileged helper for `systemctl`, `docker` and `apt`. It only runs a fixed set of actions.
 - `user_actions.sh`: installs that go in your home folder (AWS CLI). Runs as you, without sudo.
@@ -99,7 +112,7 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 
 ## Setup (fresh Ubuntu install)
 1. Install the panel's own dependencies (Ubuntu 26.04 or newer, which has the libadwaita version the panel needs):
-   `sudo apt update && sudo apt install -y git python3-gi gir1.2-adw-1 python3-apt`
+   `sudo apt update && sudo apt install -y git python3-gi gir1.2-adw-1 gir1.2-secret-1 python3-apt`
 2. Clone the repo wherever you keep your projects (for example `~/github`) and run the remaining steps from inside it:
    `mkdir -p ~/github && cd ~/github && git clone https://github.com/mcmrobin/ai-control-panel.git && cd ai-control-panel`
    `chmod +x ai_backend.sh user_actions.sh app.py packaging/install-desktop.sh`

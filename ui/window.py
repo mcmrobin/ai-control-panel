@@ -5,6 +5,7 @@ import subprocess
 from gi.repository import Adw, GLib, Gtk
 
 import versions
+from ui.finance import FinancePage
 from ui.common import APP_TITLE, BACKEND, USER_ACTIONS, label, run_async
 from ui.machine import MachinePage
 from ui.models import ModelsPage
@@ -28,6 +29,7 @@ class Window(Adw.ApplicationWindow):
             "machine": MachinePage(self),
             "services": ServicesPage(self),
             "models": ModelsPage(self),
+            "finance": FinancePage(self),
         }
         for key, title, icon, items, note in GROUPS:
             p = SoftwarePage(self, key, title, icon, items, note)
@@ -54,7 +56,7 @@ class Window(Adw.ApplicationWindow):
         self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.nav.add_css_class("navigation-sidebar")
         self.nav_keys = []
-        sections = [(None, ["machine", "services", "models"]),
+        sections = [(None, ["machine", "services", "models", "finance"]),
                     ("Software", [g[0] for g in GROUPS])]
         for heading, keys in sections:
             for i, key in enumerate(keys):
