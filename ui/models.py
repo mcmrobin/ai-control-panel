@@ -10,7 +10,9 @@ from gi.repository import Adw, GLib, Gtk, Pango
 import catalog
 from catalog import FIT_LABELS
 from hardware import human
+from ui import risk
 from ui.common import button, clear, group_add, label, run_async, set_badge
+import origins
 
 KINDS = [  # (label, test on a row)
     ("Chat & general", lambda r: "embedding" not in r["capabilities"]
@@ -43,6 +45,14 @@ def _dropdown(options, callback):
     return dd
 
 
+def _flag(o):
+    """The maker's flag (and the base model's, for a fine-tune), with who made it."""
+    f = label(o["flag"], ("flag",))
+    f.set_valign(Gtk.Align.CENTER)
+    f.set_tooltip_text(origins.describe(o))
+    return f
+
+
 def _badge(level):
     b = label(FIT_LABELS[level], ("badge", level))
     b.set_valign(Gtk.Align.CENTER)
@@ -61,6 +71,7 @@ class ModelsPage:
         self.downloads = {}       # tag -> {"cancel", "row", "bar", "done", "total"}
         self.loading = False
         self._filter_source = None
+        self.show_foreign = False   # models made outside the US; off at every start
 
         self.stack = Adw.ViewStack()
         self.switcher = Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE)
@@ -98,6 +109,18 @@ class ModelsPage:
         for w in (self.kind_dd, self.fit_dd, self.sort_dd):
             bar.append(w)
         box.append(bar)
+
+        # Models made outside the United States: hidden unless you accept the risk.
+        self.foreign = Gtk.CheckButton(label="Show models made outside the United States (at your own risk)")
+        self.foreign.connect("toggled", self._on_foreign)
+        box.append(self.foreign)
+        self.foreign_warning = label(
+            "⚠ Showing models made outside the United States. You accepted all risk and liability "
+            "for downloading and using them; every download is purely between you, Ollama and the "
+            "model's maker, and the author of AI Control Panel is not liable for any of it. "
+            "Flags are the panel's best guess, not legal advice.", ("error",), wrap=True)
+        self.foreign_warning.set_visible(False)
+        box.append(self.foreign_warning)
 
         self.summary = label("", ("dim-label", "caption"), wrap=True)
         box.append(self.summary)
@@ -169,6 +192,7 @@ class ModelsPage:
         fits = FITS[self.fit_dd.get_selected()][1]
         key = SORTS[self.sort_dd.get_selected()][1]
         rows = [r for r in self.all_rows if r["fit"] in fits and kind(r)
+                and (self.show_foreign or r["origin"]["us"])
                 and (not q or q in r["tag"] or q in r["description"].lower())]
         rows.sort(key=key)
 
@@ -178,6 +202,8 @@ class ModelsPage:
             self.list.append(self._discover_row(r))
         estimated = sum(1 for r in rows[:MAX_ROWS] if not r["exact"])
         text = f"{len(rows)} of {len(self.all_rows)} models and sizes match"
+        if not self.show_foreign:
+            text += ", showing only models made in the United States"
         if len(rows) > MAX_ROWS:
             text += f"; showing the first {MAX_ROWS}"
         if estimated:
@@ -194,6 +220,7 @@ class ModelsPage:
                             subtitle=(caps + " — " if caps else "") + r["description"],
                             subtitle_lines=2, tooltip_text=r["why"])
         row._data = r
+        row.add_prefix(_flag(r["origin"]))
         size = label(("" if r["exact"] else "≈") + human(r["size"]) if r["size"] else "size ?",
                      ("dim-label", "size"))
         size.set_width_chars(9)
@@ -241,6 +268,15 @@ class ModelsPage:
         if m["updated"]:
             facts.append(f"updated {m['updated']}")
         about.add(Adw.ActionRow(title="About", subtitle=" · ".join(facts), use_markup=False))
+        o = origins.origin(model_name)
+        made = Adw.ActionRow(title="Made by", subtitle=origins.describe(o) + (
+            "" if o["us"] else ". Made outside the United States: downloading and using it is "
+                               "entirely at your own risk, and the author of AI Control Panel is "
+                               "not liable for it."), use_markup=False)
+        made.add_prefix(_flag(o))
+        if not o["us"]:
+            made.add_css_class("error")
+        about.add(made)
         page.add(about)
 
         main = Adw.PreferencesGroup(title="Sizes",
@@ -377,6 +413,7 @@ class ModelsPage:
                         + ("all on GPU" if share > 0.99 else
                            f"{share:.0%} on GPU" if share > 0 else "on CPU"))
         row = Adw.ActionRow(title=m["name"], subtitle=" · ".join(bits), use_markup=False)
+        row.add_prefix(_flag(origins.origin(m["name"])))
         if self.win.hw:
             level, why = catalog.installed_fit(m, self.win.hw)
             b = _badge(level if level != "disk" else "ok")
@@ -398,8 +435,29 @@ class ModelsPage:
 
     # ----------------------------------------------------------- downloads ----
 
-    def download(self, tag):
+    def _on_foreign(self, cb):
+        if getattr(cb, "_quiet", False):
+            return
+        if not cb.get_active():
+            self._set_foreign(False)
+            return
+
+        def cancel():
+            cb._quiet = True
+            cb.set_active(False)
+            cb._quiet = False
+        risk.confirm_show(self.win, lambda: self._set_foreign(True), cancel)
+
+    def _set_foreign(self, on):
+        self.show_foreign = on
+        self.foreign_warning.set_visible(on)
+        self.apply_filters()
+
+    def download(self, tag, accepted=False):
         if tag in self.downloads:
+            return
+        if not accepted and not origins.origin(tag)["us"]:
+            risk.confirm_download(self.win, tag, lambda: self.download(tag, accepted=True))
             return
         if not catalog.running():
             self.win.toast(f"Ollama on {self.server} isn't answering" if self.server else

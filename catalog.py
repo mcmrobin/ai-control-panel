@@ -18,6 +18,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 import hardware
+import origins
 
 GB = 1e9
 USER_AGENT = "ai-control-panel"
@@ -380,6 +381,7 @@ def rows(models, hw):
                 "size": size, "exact": bool(t), "moe": moe, "fit": level, "why": why,
                 "rank": rank, "pulls": m["pulls"], "description": m["description"],
                 "capabilities": m["capabilities"], "context": t["context"] if t else None,
+                "origin": origins.origin(m["name"]),
             })
     return out
 

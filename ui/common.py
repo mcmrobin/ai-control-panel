@@ -32,6 +32,7 @@ CSS = b"""
 .status-on  { color: var(--success-color); font-weight: bold; }
 .status-off { color: var(--error-color); font-weight: bold; }
 .size { font-feature-settings: "tnum"; }
+.flag { font-size: 1.3em; }
 levelbar.fine block.filled { background: var(--accent-bg-color); }
 levelbar.near block.filled { background: var(--warning-bg-color); }
 levelbar.over block.filled { background: var(--error-bg-color); }

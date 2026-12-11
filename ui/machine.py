@@ -112,7 +112,7 @@ class MachinePage:
         self._row(self.fit_group, "Runs", f"up to about {human(ok_size)}",
                   (f"Part on the GPU, the rest on the CPU. Roughly {_params_for(ok_size)}. "
                    if b["gpu"] else f"On the CPU. Roughly {_params_for(ok_size)}. ")
-                  + "Mixture-of-experts models (names like 30b-a3b) run well even when "
+                  + "Mixture-of-experts models run well even when "
                     "larger, because they use only a few billion parameters per word.",
                   badge=("ok", "Runs"))
         max_size = _size_for(b["total"], hw)

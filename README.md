@@ -35,7 +35,7 @@ A local model is a stand-in, not a replacement: it's far less capable than Claud
 
 - **Keep working past your Claude limit:** add your local models to VS Code's chat with one click (Ollama's extension, or GitHub Copilot Chat), and pick one when Claude runs out. Open WebUI gives you a chat app on them too.
 - **Use a bigger computer's models:** find computers on your network that share Ollama, and use their models from this one.
-- **Find a model your hardware can run:** the panel reads the processor, memory, graphics card and disk, and rates every model in Ollama's library as fast, runs, slow or too big for this machine. Download or delete models with one click.
+- **Find a model your hardware can run:** the panel reads the processor, memory, graphics card and disk, and rates every model in Ollama's library as fast, runs, slow or too big for this machine. Each model shows a flag for the country it comes from, and only US-made models are listed unless you accept the risk of the others. Download or delete models with one click.
 - **Run local models:** install and control **Ollama** (runs the models) and **Open WebUI** (a ChatGPT-style chat in your browser), with a live check that the two are connected and a one-click fix when they aren't.
 - **Share with your network:** let other computers and phones at home use this computer's models.
 - **Track what you spend:** your Claude subscription and API costs, and AWS and Google Cloud, in one place, with projections, budgets and billing alarms.
@@ -55,7 +55,7 @@ On the page:
 - **GitHub Copilot Chat:** can use your Ollama models too, without a paid plan. The page shows the steps and copies the model server's address.
 - **Models on your model server:** what you can pick from. Bigger models handle code and tools much better, if they run well on your hardware (see Models).
 - **Context Length:** how much text a model can keep in mind at once. Coding tools need at least 64k tokens, or they lose track of files (VS Code's Ollama extension warns when it gets less). More uses more memory, and **Memory saver** roughly halves what the context takes, with almost no loss in quality.
-- **Your Models with This Context:** each downloaded model's badge with that context and memory saver, with how much memory it needs and how much of it is the context. Models of the same size can differ a lot, and some can't take 64k at all (Qwen2.5-Coder stops at 32k).
+- **Your Models with This Context:** each downloaded model's badge with that context and memory saver, with how much memory it needs and how much of it is the context. Models of the same size can differ a lot, and some can't take 64k at all.
 
 A typical day: work with Claude; when you hit your limit, open VS Code's chat, pick a local model and carry on with smaller tasks; go back to Claude when the limit resets.
 
@@ -63,13 +63,23 @@ Why not run Claude Code itself on a local model? It can be done (Ollama offers a
 
 ### Models: pick one that runs well
 
-**Discover** lists every model in [Ollama's library](https://ollama.com/library), most popular first, each with a badge for this machine: Fast, Runs, Slow or Too big. Filter by kind (chat, coding, vision, tool use, thinking, embedding) and by what runs here, and open a model to see every build with its exact size.
+**Discover** lists the models in [Ollama's library](https://ollama.com/library) that were made in the United States, most popular first, each with a flag for where it comes from and a badge for this machine: Fast, Runs, Slow or Too big. Filter by kind (chat, coding, vision, tool use, thinking, embedding) and by what runs here, and open a model to see who made it and every build with its exact size.
 
 ![The Models page, listing models from Ollama's library with a speed badge for this laptop](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/models.png)
 
 **Installed** lists the models you have, with their size, which are loaded right now and how much of each is on the graphics card. Downloads show progress and can be cancelled; downloading again resumes.
 
 ![The Installed tab, listing downloaded models with their size and parameters](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/models-installed.png)
+
+#### Models made outside the United States
+
+Only models made in the United States are shown by default, because the use of some foreign AI models, especially from China, is restricted or under scrutiny in the US. Each model has the flag of the country of the company or lab that made it; a fine-tune of another model also shows the flag of its base model, and counts as made outside the US if its base was. Models the panel can't place show a white flag and are treated as made outside the US.
+
+To see the others, tick **Show models made outside the United States (at your own risk)**. A warning comes up, and you have to tick every one of its statements before it lets you go on: that you have checked you're allowed to use these models, that you accept all risk and liability, that every download is between you, Ollama and the model's maker, that you release the author of AI Control Panel from any liability, and that the flags are a best guess. Each model made outside the US asks again, with its own statements, before it downloads. Every acceptance is written, with the time, to `~/.config/ai-control-panel/acknowledgements.log`. The box is unticked again every time the panel starts.
+
+![The warning before models made outside the United States are shown, with the statements to tick](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/foreign-dialog.png)
+
+> **Disclaimer.** Where a model comes from is the panel's best guess from its name, kept by hand in `origins.py`. It can be wrong, incomplete or out of date, and it is not legal advice. Whether you may download or use a model is for you to decide, under the laws where you live and work and any rules or contracts you are bound by. Models download straight from Ollama's library to your computer: any download and use is purely between you, Ollama and the model's maker. The author of AI Control Panel is not a party to it and accepts no liability for it. The software is provided "as is", without warranty of any kind, as the [MIT license](https://github.com/mcmrobin/ai-control-panel/blob/main/LICENSE) says.
 
 ### This Machine: what your hardware can run
 
@@ -159,10 +169,10 @@ See [Security](#security) for what the sudoers rule allows.
 
 - Whether Ollama uses the graphics card is read from Ollama's own startup log, which lists the GPUs it found, so a card Ollama can't use doesn't count.
 - **Fast** fits entirely in graphics memory. **Runs** fits with up to about 5 GB more on the processor. **Slow** is the largest that fits in graphics plus system memory, keeping 4 GB for Ubuntu and your apps.
-- Size alone isn't enough: a model also needs memory for its context cache, and at the 64k coding tools need, that can be as much again as the model. How much depends on how it's built: Llama 3.1 8B needs 128 KB per token, Qwen2.5 7B 56 KB and Gemma 4 E2B 6 KB, because of fewer key/value heads, sliding-window or shared layers, or a compressed cache. Ratings are for 64k (or Ollama's context, if larger), never more than a model was trained for, and halved with the memory saver.
+- Size alone isn't enough: a model also needs memory for its context cache, and at the 64k coding tools need, that can be as much again as the model. How much depends on how it's built: Llama 3.1 8B needs 128 KB per token, Llama 3.2 3B 112 KB and Gemma 4 E2B 6 KB, because of fewer key/value heads, sliding-window or shared layers, or a compressed cache. Ratings are for 64k (or Ollama's context, if larger), never more than a model was trained for, and halved with the memory saver.
 - For downloaded models the panel reads those details from Ollama (`/api/show`) and works the cache out exactly; this matched the buffers Ollama logs to within a few percent (Llama 3.1 8B at 64k: 10.1 GB measured, 10.2 GB rated). Models in the library that aren't downloaded get an estimate from their size that leans high. `ollama ps` isn't used for this: it reports less when part of a model runs on the CPU.
 - Sizes are the download size of the 4-bit build Ollama pulls by default.
-- Mixture-of-experts models (names like `30b-a3b`) are rated by how much of them runs per word, so they rank better than their size suggests.
+- Mixture-of-experts models (tagged with the size they use per word) are rated by how much of them runs per word, so they rank better than their size suggests.
 - Ollama has no public catalog API, so the library is read from ollama.com's pages and cached for a day in `~/.cache/ai-control-panel` (exact sizes for a week). Exact sizes are fetched up front for the 80 most popular models; the rest show an estimate (marked ≈) until you open them.
 - Downloads and deletes go through Ollama's API, on this computer or the chosen model server, so they need no password. With a model server on another computer, the ratings are still for this computer's hardware.
 
@@ -249,8 +259,9 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 ### Project structure
 
 - `app.py`: starts the GTK 4 / libadwaita app. Launching it again brings the open window to the front.
-- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `coding.py`, `finance.py`, `software.py`), and `remote.py`, the dialogs for finding servers on the network and signing in to Open WebUI.
+- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `coding.py`, `finance.py`, `software.py`), `remote.py`, the dialogs for finding servers on the network and signing in to Open WebUI, and `risk.py`, the warnings before models made outside the United States are shown or downloaded.
 - `hardware.py`: reads the processor, memory, graphics cards, the GPUs Ollama uses, and free disk. Run it on its own to print them.
+- `origins.py`: the country each model family comes from, by name (a hand-kept table). Run it on its own to print every model in the library with its flag.
 - `catalog.py`: reads Ollama's library, rates each model for this machine, and downloads and deletes models through Ollama's API. Run it on its own to print the top of the list.
 - `servers.py`: which Ollama and Open WebUI the panel uses, network discovery, and Open WebUI sign-in. Run it on its own to search the network and print what it finds.
 - `coding.py`: checks VS Code and its extensions, installs Ollama's extension, and opens VS Code.

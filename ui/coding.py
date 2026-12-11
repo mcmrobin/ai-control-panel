@@ -7,6 +7,7 @@ from gi.repository import Adw, Gdk, Gtk
 import catalog
 import coding
 import hardware
+import origins
 import servers
 from ui.common import BACKEND, button, clear, group_add, label, run_async
 
@@ -193,6 +194,11 @@ class CodingPage:
             rows.append((order.get(level, 9), m["name"], level, why))
         for _o, name, level, why in sorted(rows):
             row = Adw.ActionRow(title=name, subtitle=why[:1].upper() + why[1:], use_markup=False)
+            o = origins.origin(name)
+            flag = label(o["flag"], ("flag",))
+            flag.set_valign(Gtk.Align.CENTER)
+            flag.set_tooltip_text(origins.describe(o))
+            row.add_prefix(flag)
             b = label(catalog.FIT_LABELS[level], ("badge", level if level != "disk" else "ok"))
             b.set_valign(Gtk.Align.CENTER)
             row.add_suffix(b)
