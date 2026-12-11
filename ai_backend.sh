@@ -91,10 +91,6 @@ write_ollama_override() {   # write_ollama_override HOST CONTEXT
   if systemctl is-active --quiet ollama; then systemctl restart ollama; fi
 }
 
-# Claude Desktop's third-party model server (managed settings, documented at
-# claude.com/docs/third-party/claude-desktop). Root-owned and not writable by
-# others, or Claude Desktop ignores it.
-CLAUDE_DESKTOP_MANAGED=/etc/claude-desktop/managed-settings.json
 
 setup_claude_repo() {
   # Anthropic's apt repo. Once claude-desktop is installed its own package
@@ -286,36 +282,6 @@ case "$ACTION" in
     ;;
   ollama-context-get)
     ollama_setting OLLAMA_CONTEXT_LENGTH
-    ;;
-  claude-desktop-gateway)
-    # claude-desktop-gateway on URL MODEL...   |   claude-desktop-gateway off
-    if [ "$MODE" = "off" ]; then
-      rm -f "$CLAUDE_DESKTOP_MANAGED"
-      rmdir --ignore-fail-on-non-empty "$(dirname "$CLAUDE_DESKTOP_MANAGED")" 2>/dev/null || true
-      exit 0
-    fi
-    [ "$MODE" = "on" ] || { echo "Use on or off" >&2; exit 1; }
-    URL="${3:-}"
-    valid_url "$URL" || { echo "Not a server address: $URL" >&2; exit 1; }
-    shift 3
-    [ "$#" -gt 0 ] || { echo "No models given" >&2; exit 1; }
-    for m in "$@"; do
-      [[ "$m" =~ ^[A-Za-z0-9._:/-]{1,128}$ ]] || { echo "Not a model name: $m" >&2; exit 1; }
-    done
-    install -d -m 0755 "$(dirname "$CLAUDE_DESKTOP_MANAGED")"
-    python3 - "$URL" "$@" > "$CLAUDE_DESKTOP_MANAGED.tmp" <<'PY'
-import json, sys
-url, models = sys.argv[1], sys.argv[2:]
-print(json.dumps({
-    "inferenceProvider": "gateway",
-    "inferenceGatewayBaseUrl": url,
-    "inferenceGatewayApiKey": "ollama",   # Ollama needs a key to be sent but ignores it
-    "inferenceModels": models,
-}, indent=2))
-PY
-    chown root:root "$CLAUDE_DESKTOP_MANAGED.tmp"
-    chmod 0644 "$CLAUDE_DESKTOP_MANAGED.tmp"
-    mv -f "$CLAUDE_DESKTOP_MANAGED.tmp" "$CLAUDE_DESKTOP_MANAGED"
     ;;
   webui-start)
     MIGRATED=false

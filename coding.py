@@ -7,19 +7,20 @@ an Ollama model (free, runs on your own hardware). No GTK here.
   Anthropic-compatible API (docs.ollama.com/integrations/claude-code).
   Claude mode removes exactly those settings again, restoring any values you
   had before.
-- Claude Desktop: local mode writes its documented third-party inference
-  settings (/etc/claude-desktop/managed-settings.json, via ai_backend.sh as
-  root); Claude mode removes that file.
+- Claude Desktop: its chats and Cowork run only on Claude models (its
+  third-party mode drops any model it can't tell is Claude), so the panel
+  only restarts it. Its Code tab follows the Claude Code switch.
 - VS Code: Ollama's extension (Ollama.ollama) adds Ollama models to the chat's
   model picker; GitHub Copilot Chat can also use them (Manage Models > Ollama).
 """
 import json
 import os
 import shutil
+import signal
 import subprocess
+import time
 
 CLAUDE_SETTINGS = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
-CLAUDE_DESKTOP_MANAGED = "/etc/claude-desktop/managed-settings.json"
 VSCODE_EXT = "Ollama.ollama"
 COPILOT_EXT = "GitHub.copilot-chat"
 CLAUDE_EXT = "anthropic.claude-code"
@@ -103,17 +104,50 @@ def set_claude_code_claude():
 # -------------------------------------------------------- Claude Desktop ----
 
 def claude_desktop():
-    """{"installed", "mode", "url", "models"} from the managed settings file."""
-    out = {"installed": shutil.which("claude-desktop") is not None, "mode": "claude"}
-    try:
-        with open(CLAUDE_DESKTOP_MANAGED) as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return out
-    if d.get("inferenceProvider") == "gateway":
-        out.update(mode="local", url=d.get("inferenceGatewayBaseUrl"),
-                   models=d.get("inferenceModels") or [])
-    return out
+    """{"installed", "running"}."""
+    return {"installed": shutil.which("claude-desktop") is not None,
+            "running": bool(claude_desktop_pids())}
+
+
+CLAUDE_DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop"
+
+
+def claude_desktop_pids():
+    """This user's Claude Desktop main processes (not its helper processes)."""
+    pids = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{d}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if os.path.basename(args[0].decode(errors="replace")) == "claude-desktop" and \
+                not any(a.startswith(b"--type=") for a in args):
+            pids.append(int(d))
+    return pids
+
+
+def restart_claude_desktop(wait=30):
+    """Quit Claude Desktop the way its own Quit does (SIGTERM runs its quit
+    clean-up), wait for it to close, then open it again."""
+    pids = claude_desktop_pids()
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    end = time.monotonic() + wait
+    while claude_desktop_pids():
+        if time.monotonic() > end:
+            raise RuntimeError("Claude Desktop didn't close. Quit it from its menu, then open it again.")
+        time.sleep(0.5)
+    exe = shutil.which("claude-desktop") or CLAUDE_DESKTOP_BIN
+    subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 # ---------------------------------------------------------------- VS Code ----

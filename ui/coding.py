@@ -67,17 +67,15 @@ class CodingPage:
         # ---- Claude Desktop
         g = Adw.PreferencesGroup(
             title="Claude Desktop",
-            description="Chats and Cowork in the desktop app. In local mode it runs without your "
-                        "Claude account (Anthropic's third-party mode), so your claude.ai chats and "
-                        "projects aren't there until you switch back. Quit and reopen Claude Desktop "
-                        "after switching.")
-        row = Adw.ActionRow(title="Model from")
-        self.cd_toggle = _toggle(self._on_cd)
-        row.add_suffix(self.cd_toggle)
-        g.add(row)
+            description="Its Code tab follows the Claude Code switch above. Chats and Cowork "
+                        "always use your Claude account: Claude Desktop runs only Claude models.")
         self.cd_note = Adw.ActionRow(subtitle="")
         self.cd_note.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
         g.add(self.cd_note)
+        self.cd_restart = Adw.ActionRow(title="Restart Claude Desktop")
+        self.cd_restart_btn = button("Restart", self._restart_cd, ("flat",))
+        self.cd_restart.add_suffix(self.cd_restart_btn)
+        g.add(self.cd_restart)
         self.cd_group = g
         self.page.add(g)
 
@@ -198,16 +196,17 @@ class CodingPage:
         self.cc_note.set_subtitle(note)
 
         # Claude Desktop
-        self.cd_group.set_visible(True)
-        _set(self.cd_toggle, cd["mode"])
-        self.cd_toggle.set_sensitive(cd["installed"] or cd["mode"] == "local")
         if not cd["installed"]:
             self.cd_note.set_subtitle("Claude Desktop isn't installed (Apps).")
-        elif cd["mode"] == "local":
-            self.cd_note.set_subtitle(f"Uses {len(cd.get('models') or [])} models at {cd.get('url')}. "
-                                      "Set for every account on this computer.")
+        elif cc["mode"] == "local":
+            self.cd_note.set_subtitle("New sessions in the Code tab use the local model. If one "
+                                      "still uses Claude, restart Claude Desktop.")
         else:
-            self.cd_note.set_subtitle("Uses your Claude account.")
+            self.cd_note.set_subtitle("Every tab uses your Claude account.")
+        running = cd["running"]
+        self.cd_restart.set_visible(cd["installed"])
+        self.cd_restart.set_title("Restart Claude Desktop" if running else "Open Claude Desktop")
+        self.cd_restart_btn.set_label("Restart" if running else "Open")
 
         # VS Code
         ext = vs["extensions"]
@@ -273,26 +272,26 @@ class CodingPage:
         if model:
             run_async(lambda: coding.set_claude_code_local(self._url(), model), self._done("Couldn't switch Claude Code"))
 
-    def _on_cd(self, mode):
-        if mode == "local":
-            if not self.models:
-                self.win.toast("Download a model first (Models)")
-                self.refresh()
-                return
-            chosen = self._chosen_model()
-            models = ([chosen] if chosen else []) + [m for m in self.models if m != chosen]
-            self.win.confirm(
-                "Use local models in Claude Desktop?",
-                f"Claude Desktop will use the models on Ollama on {self._where()} instead of your "
-                "Claude account, for everyone who uses this computer. Your claude.ai chats and "
-                "projects aren't shown in this mode. Quit and reopen Claude Desktop to switch.",
-                "Use Local Models",
-                lambda: self.win.exec_backend(["claude-desktop-gateway", "on", self._url()] + models,
-                                              "Setting up Claude Desktop", then=self.refresh),
-                cancel=self.refresh)
-        else:
-            self.win.exec_backend(["claude-desktop-gateway", "off"], "Setting up Claude Desktop",
-                                  then=self.refresh)
+    RESTART_WARNING = ("Claude Desktop closes and opens again. Let running chats, Cowork tasks and "
+                       "Code sessions finish first: a reply or task that's still running stops, "
+                       "and anything you've typed but not sent is lost.")
+
+    def _restart_cd(self):
+        if not coding.claude_desktop_pids():
+            self._do_restart_cd()
+            return
+        self.win.confirm("Restart Claude Desktop?", self.RESTART_WARNING, "Restart",
+                         self._do_restart_cd, destructive=True)
+
+    def _do_restart_cd(self):
+        self.cd_restart_btn.set_sensitive(False)
+
+        def done(_r, err):
+            self.cd_restart_btn.set_sensitive(True)
+            if err:
+                self.win.error("Couldn't restart Claude Desktop", str(err))
+            self.refresh()
+        run_async(coding.restart_claude_desktop, done)
 
     def _on_ctx(self, *_):
         if self.ctx._quiet:
