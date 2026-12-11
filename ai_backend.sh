@@ -23,19 +23,36 @@ check_pkgs() {
 
 webui_net_mode() {
   local info
+  if [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' open-webui 2>/dev/null)" = host ]; then
+    # Host networking: the address it listens on is its HOST setting.
+    if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' open-webui 2>/dev/null \
+        | grep -qx 'HOST=0.0.0.0'; then echo network; else echo local; fi
+    return
+  fi
   info=$(docker inspect -f '{{json .HostConfig.PortBindings}}' open-webui 2>/dev/null || echo "")
   if echo "$info" | grep -qE '"HostIp":"(0\.0\.0\.0)?"'; then echo network; else echo local; fi
 }
 
+# Containers made before the switch to host networking can't reach Ollama
+# while it listens on 127.0.0.1 only.
+webui_needs_migration() {
+  docker ps -a --format '{{.Names}}' | grep -q '^open-webui$' &&
+    [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' open-webui 2>/dev/null)" != host ]
+}
+
 # (Re)create the open-webui container with the given network mode, keeping the
-# data volume; restarts it if it was running before.
+# data volume; restarts it if it was running before. It uses the host's network
+# so it reaches Ollama on 127.0.0.1:11434 even when Ollama is local only (from
+# Docker's own network Ollama is only reachable if it listens on every
+# address). Local only: Open WebUI listens on 127.0.0.1:3000; network: 0.0.0.0:3000.
 webui_recreate() {
-  local mode=$1 bind was_running=false
-  if [ "$mode" = "network" ]; then bind="0.0.0.0:3000:8080"; else bind="127.0.0.1:3000:8080"; fi
+  local mode=$1 host was_running=false
+  if [ "$mode" = "network" ]; then host="0.0.0.0"; else host="127.0.0.1"; fi
   if docker ps --format '{{.Names}}' | grep -q '^open-webui$'; then was_running=true; fi
   docker rm -f open-webui >/dev/null 2>&1 || true
-  docker create -p "$bind" \
-    --add-host=host.docker.internal:host-gateway \
+  docker create --network=host \
+    -e HOST="$host" -e PORT=3000 \
+    -e OLLAMA_BASE_URL=http://127.0.0.1:11434 \
     -v open-webui:/app/backend/data \
     --name open-webui --restart always \
     "$WEBUI_IMAGE" >/dev/null
@@ -225,15 +242,12 @@ case "$ACTION" in
     fi
     ;;
   webui-start)
-    if docker ps -a --format '{{.Names}}' | grep -q '^open-webui$'; then
-      docker start open-webui
-    else
-      docker run -d -p 127.0.0.1:3000:8080 \
-        --add-host=host.docker.internal:host-gateway \
-        -v open-webui:/app/backend/data \
-        --name open-webui --restart always \
-        "$WEBUI_IMAGE"
+    if webui_needs_migration; then
+      webui_recreate "$(webui_net_mode)"
+    elif ! docker ps -a --format '{{.Names}}' | grep -q '^open-webui$'; then
+      webui_recreate local
     fi
+    docker start open-webui >/dev/null
     ;;
   webui-stop)
     docker stop open-webui
