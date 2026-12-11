@@ -11,7 +11,7 @@ from ui.common import button, label
 # other apt items are installed with the generic apt-install action.
 SPECIAL_INSTALL = {"docker": "docker-install", "ollama": "ollama-install", "webui": "webui-install",
                    "claude": "claude-install", "vscode": "vscode-install", "gh": "gh-install",
-                   "studio": "android-studio-install"}
+                   "studio": "android-studio-install", "gcloud": "gcloud-install"}
 # Items installed into your home folder by user_actions.sh (no sudo).
 USER_INSTALL = {"aws": "aws-cli-install"}
 
@@ -26,7 +26,7 @@ GROUPS = [
      "first)."),
     ("devtools", "Dev Tools", "utilities-terminal-symbolic", versions.DEV_TOOLS,
      "Languages and command-line tools, installed as Ubuntu packages, except GitHub CLI "
-     "(GitHub's apt repo) and AWS CLI (AWS's installer, in your home folder). Ubuntu packages "
+     "(GitHub's apt repo), Google Cloud CLI (Google's apt repo) and AWS CLI (AWS's installer, in your home folder). Ubuntu packages "
      "get security fixes automatically; other updates show here and in Software Updater."),
 ]
 

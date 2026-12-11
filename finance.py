@@ -6,6 +6,12 @@ sees AWS credentials: you sign in through `aws login` in your browser. Cost
 Explorer charges $0.01 per request, so its answers are cached for 6 hours and
 only re-read when you press Refresh. Budgets and alarms are free to read.
 
+Google Cloud has no API for spend, so it's read from the billing export to
+BigQuery (switched on once per billing account in the Cloud console) with the
+Google Cloud CLI's `bq`, signed in with `gcloud auth login`. Budgets come from
+the Cloud Billing Budget API. Google Cloud has no forecast API either, so
+projections use the recent daily rate.
+
 Claude subscriptions (Pro, Max, Team) have no billing API: you enter the plan,
 price and renewal date once. An account that also spends on the Claude API can
 add an Admin API key; its actual cost comes from Anthropic's Usage and Cost
@@ -62,6 +68,7 @@ def load_config():
         cfg = {}
     cfg.setdefault("aws", [])
     cfg.setdefault("claude", [])
+    cfg.setdefault("gcp", [])
     return cfg
 
 
@@ -243,6 +250,20 @@ def _aws_forecast(profile, today):
     return {"rest": rest, "next": nxt}
 
 
+def run_rate(spent, by_day, today):
+    """(projected this month, estimate for next month) from daily costs.
+
+    Monthly fees (support plans, etc.) post as one lump, so the daily rate is
+    the median of the last 7 full days: a lump doesn't move it. Next month is
+    this month's lumps again plus a full month at that rate."""
+    full = [v for d, v in sorted(by_day.items()) if d < today.isoformat()][-7:]
+    rate = sorted(full)[len(full) // 2] if full else 0.0
+    left = days_in_month(today) - today.day   # today is already partly in `spent`
+    lumps = max(0.0, spent - rate * today.day)
+    nxt_days = days_in_month(add_months(month_start(today), 1))
+    return spent + rate * left, lumps + rate * nxt_days
+
+
 def _aws_budgets(profile, account):
     try:
         d = _aws(profile, "budgets", "describe-budgets", "--account-id", account)
@@ -327,20 +348,222 @@ def aws_account(acct, force=False, today=None):
         res["next"] = forecast["next"] if forecast["next"] is not None else res["projected"]
         res["estimate"] = "AWS Cost Explorer forecast"
     else:
-        # Too new for AWS to forecast. Monthly fees (support plans, etc.) post as
-        # one lump, so take the median of the last full days: a lump doesn't move it.
-        full = [v for d, v in sorted(days.items()) if d < today.isoformat()][-7:]
-        rate = sorted(full)[len(full) // 2] if full else 0.0
-        left = days_in_month(today) - today.day   # today is already partly in `spent`
-        res["projected"] = spent + rate * left
-        # Next month: this month's lumps again, plus a full month at the daily rate.
-        lumps = spent - rate * today.day
-        nxt_days = days_in_month(add_months(month_start(today), 1))
-        res["next"] = max(0.0, lumps) + rate * nxt_days
+        res["projected"], res["next"] = run_rate(spent, days, today)
         res["estimate"] = "Estimated from recent daily spend (account too new for AWS to forecast)"
     res["spent"] = spent
     res["budgets"], res["budgets_error"] = _aws_budgets(profile, res["account"])
     res["alarms"], res["alarms_error"] = _aws_alarms(profile)
+    _cache_put(name, res)
+    return res
+
+
+# --------------------------------------------------------- Google Cloud ----
+
+GCP_TTL = 3 * 3600          # the export itself only lands a few times a day
+GCP_EXPORT_URL = "https://console.cloud.google.com/billing/export"
+GCP_BUDGETS_URL = "https://console.cloud.google.com/billing/budgets"
+
+
+class GcpError(Exception):
+    def __init__(self, text):
+        super().__init__(text)
+        low = text.lower()
+        self.signed_out = any(s in low for s in (
+            "reauthentication", "refreshing your current auth tokens", "gcloud auth login",
+            "do not currently have an active account", "invalid_grant", "credentials"))
+
+
+def gcloud_bin(name="gcloud"):
+    return shutil.which(name) or f"/usr/bin/{name}"
+
+
+def gcloud_installed():
+    return bool(shutil.which("gcloud") and shutil.which("bq"))
+
+
+def _gcloud(account, args, timeout=90, tool="gcloud"):
+    """Run gcloud or bq as one signed-in Google account (without changing which
+    account is active for your own gcloud use). Returns parsed JSON."""
+    env = dict(os.environ, CLOUDSDK_CORE_ACCOUNT=account, CLOUDSDK_CORE_DISABLE_PROMPTS="1")
+    cmd = [gcloud_bin(tool)] + (["--headless", "--format=json"] if tool == "bq" else []) + \
+        args + (["--format=json"] if tool == "gcloud" else [])
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL, env=env)
+    except FileNotFoundError:
+        raise GcpError("The Google Cloud CLI isn't installed. Install it from Dev Tools.")
+    except subprocess.TimeoutExpired:
+        raise GcpError("Google Cloud didn't answer in time.")
+    if r.returncode != 0:
+        msg = (r.stderr.strip() or r.stdout.strip()).splitlines()
+        msg = " ".join(l for l in msg if l.strip() and not l.startswith("WARNING"))[-600:]
+        raise GcpError(msg or f"{tool} failed")
+    out = r.stdout.strip()
+    return json.loads(out) if out else []
+
+
+def gcloud_accounts():
+    if not gcloud_installed():
+        return []
+    try:
+        r = subprocess.run([gcloud_bin(), "auth", "list", "--format=json"], capture_output=True,
+                           text=True, timeout=30, stdin=subprocess.DEVNULL)
+        return [a["account"] for a in json.loads(r.stdout or "[]")] if r.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+def gcloud_login(account=None):
+    """Sign in with `gcloud auth login` (opens the browser). Returns the account
+    that signed in. Blocks until done or 5 minutes."""
+    before = set(gcloud_accounts())
+    cmd = [gcloud_bin(), "auth", "login", "--brief", "--quiet"] + ([account] if account else [])
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise GcpError(r.stderr.strip()[-600:] or "Sign-in didn't finish")
+    if account:
+        return account
+    new = [a for a in gcloud_accounts() if a not in before]
+    if new:
+        return new[0]
+    for line in (r.stdout + r.stderr).splitlines():   # signed in again to a known account
+        if "logged in as" in line.lower():
+            return line.split("[")[-1].split("]")[0]
+    raise GcpError("Signed in, but couldn't tell which account. Pick it from the list.")
+
+
+def gcp_export_tables(account, project, dataset):
+    """The billing export tables in a dataset (one per billing account)."""
+    rows = _gcloud(account, ["ls", "--max_results=1000", f"{project}:{dataset}"], tool="bq")
+    names = [t["tableReference"]["tableId"] for t in rows if "tableReference" in t]
+    std = [n for n in names if n.startswith("gcp_billing_export_v1_")]
+    detailed = [n for n in names if n.startswith("gcp_billing_export_resource_v1_")]
+    # The detailed export holds the same costs; use it only where there's no standard one.
+    accts = {n.split("_v1_", 1)[1] for n in std}
+    tables = std + [n for n in detailed if n.split("_v1_", 1)[1] not in accts]
+    if not tables:
+        raise GcpError(f"No billing export tables in {project}:{dataset}. Turn on the BigQuery "
+                       "export under Billing, then Billing export; the first data can take a "
+                       "few hours to arrive.")
+    return tables
+
+
+def _gcp_billing_account(table):
+    return table.split("_v1_", 1)[1].replace("_", "-")
+
+
+GCP_SQL = """
+SELECT service.description AS service, service.id AS service_id,
+  IFNULL(project.id, '(no project)') AS project, project.number AS project_number,
+  FORMAT_DATE('%F', DATE(usage_start_time)) AS day, currency,
+  SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS net,
+  SUM((cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0))
+      / IFNULL(NULLIF(currency_conversion_rate, 0), 1)) AS usd
+FROM `{table}`
+WHERE invoice.month = '{month}'
+GROUP BY 1, 2, 3, 4, 5, 6
+"""
+
+
+def _gcp_rows(account, project, dataset, table, today):
+    sql = GCP_SQL.format(table=f"{project}.{dataset}.{table}", month=today.strftime("%Y%m"))
+    return _gcloud(account, [f"--project_id={project}", "query", "--use_legacy_sql=false",
+                             "--max_rows=100000", sql], tool="bq", timeout=120)
+
+
+def _money_amount(m):
+    return float(m.get("units") or 0) + (m.get("nanos") or 0) / 1e9
+
+
+def _gcp_budgets(account, project, billing_account, rows, projected_native):
+    try:
+        data = _gcloud(account, ["billing", "budgets", "list",
+                                 f"--billing-account={billing_account}",
+                                 f"--billing-project={project}"])
+    except GcpError as e:
+        return None, str(e)
+    out = []
+    for b in data or []:
+        amt = b.get("amount") or {}
+        spec = amt.get("specifiedAmount")
+        limit = _money_amount(spec) if spec else None
+        unit = (spec or {}).get("currencyCode", "USD")
+        f = b.get("budgetFilter") or {}
+        monthly = f.get("calendarPeriod", "MONTH") == "MONTH" and not f.get("customPeriod")
+        projects = {p.split("/")[-1] for p in f.get("projects", [])}
+        services = {s.split("/")[-1] for s in f.get("services", [])}
+        actual = None
+        if monthly:
+            sel = [r for r in rows
+                   if (not projects or str(r.get("project_number")) in projects)
+                   and (not services or r.get("service_id") in services)]
+            actual = sum(float(r["net"] or 0) for r in sel)
+        forecast = None
+        if actual is not None and not projects and not services:
+            forecast = projected_native
+        notes = []
+        for t in b.get("thresholdRules", []):
+            pct = float(t.get("thresholdPercent", 0))
+            basis = t.get("spendBasis", "CURRENT_SPEND")
+            value = forecast if basis == "FORECASTED_SPEND" else actual
+            crossed = limit and value is not None and value >= pct * limit
+            notes.append({"type": "FORECASTED" if basis == "FORECASTED_SPEND" else "ACTUAL",
+                          "threshold": pct * 100, "threshold_type": "PERCENTAGE",
+                          "state": "ALARM" if crossed and basis != "FORECASTED_SPEND" else "OK"})
+        out.append({"name": b.get("displayName") or b.get("name", "").split("/")[-1],
+                    "type": "COST", "period": "MONTHLY" if monthly else None,
+                    "limit": limit, "unit": unit, "actual": actual, "forecast": forecast,
+                    "notifications": notes, "console": GCP_BUDGETS_URL,
+                    "last_period": "lastPeriodAmount" in amt,
+                    "status": budget_status(limit, actual, forecast, notes)})
+    return out, None
+
+
+def gcp_account(acct, force=False, today=None):
+    today = today or dt.date.today()
+    name = f"finance-gcp-{acct['id']}.json"
+    if not force:
+        cached = _cache_get(name, GCP_TTL, today)
+        if cached:
+            return cached
+    res = {"kind": "gcp", "key": acct["id"], "date": today.isoformat(), "fetched": time.time(),
+           "currency": "USD"}
+    account, project, dataset = acct["account"], acct["project"], acct["dataset"]
+    try:
+        tables = gcp_export_tables(account, project, dataset)
+        rows = []
+        for t in tables:
+            rows += _gcp_rows(account, project, dataset, t, today)
+    except GcpError as e:
+        res.update(error=str(e), signed_out=e.signed_out)
+        return res
+    services, projects, days, native, native_cur = {}, {}, {}, 0.0, set()
+    for r in rows:
+        usd = float(r.get("usd") or 0)
+        services[r["service"]] = services.get(r["service"], 0.0) + usd
+        projects[r["project"]] = projects.get(r["project"], 0.0) + usd
+        days[r["day"]] = days.get(r["day"], 0.0) + usd
+        native += float(r.get("net") or 0)
+        native_cur.add(r.get("currency"))
+    spent = sum(services.values())
+    res["billing_accounts"] = [_gcp_billing_account(t) for t in tables]
+    res["items"] = sorted(([k, v] for k, v in services.items()), key=lambda x: -x[1])
+    res["projects"] = sorted(([k, v] for k, v in projects.items()), key=lambda x: -x[1])
+    res["daily"] = sorted(days.items())
+    res["spent"] = spent
+    res["projected"], res["next"] = run_rate(spent, days, today)
+    res["estimate"] = ("Estimated from recent daily spend (Google Cloud has no forecast API). "
+                       "The billing export runs several hours behind.")
+    if native_cur - {"USD", None}:
+        res["native_currency"] = sorted(native_cur - {None})
+    ratio = (native / spent) if spent else 1.0
+    budgets, errs = [], []
+    for ba in res["billing_accounts"]:
+        b, err = _gcp_budgets(account, project, ba, rows, res["projected"] * ratio)
+        budgets += b or []
+        if err:
+            errs.append(err)
+    res["budgets"], res["budgets_error"] = budgets, "; ".join(errs) or None
     _cache_put(name, res)
     return res
 
@@ -479,6 +702,7 @@ def claude_account(acct, force=False, today=None):
 def read_all(cfg, force=False):
     """Read every account in parallel. Returns {(kind, key): result}."""
     jobs = [("aws", a["profile"], aws_account, a) for a in cfg["aws"]] + \
+           [("gcp", a["id"], gcp_account, a) for a in cfg["gcp"]] + \
            [("claude", a["id"], claude_account, a) for a in cfg["claude"]]
     out = {}
     if not jobs:

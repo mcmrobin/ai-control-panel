@@ -8,10 +8,10 @@ From one window you can:
 
 - **See what this laptop can run:** the panel reads the processor, memory, graphics card and disk, and works out which model sizes will be fast, which will run, and which won't fit.
 - **Find and download models:** browse Ollama's library filtered to what runs well on this machine, and download or delete models with one click.
-- **Track what you spend:** see AWS and Claude costs in one place across several accounts of each, with a breakdown, projections for this month and next, and AWS budgets and billing alarms that need attention.
+- **Track what you spend:** see AWS, Google Cloud and Claude costs in one place across several accounts of each, with a breakdown, projections for this month and next, and AWS budgets and billing alarms that need attention.
 - **Run local models:** install and control **Ollama** (the model runtime) and **Open WebUI** (a ChatGPT-style browser front end for your models), running in **Docker**.
 - **Work with Claude and build apps:** install **Claude Desktop**, **VS Code** and **Android Studio** and keep them up to date.
-- **Get a dev setup:** install the usual languages and tools (Git, GitHub CLI, AWS CLI, C/C++ build tools, Python with pip and venv, Node.js with npm, Java, Go and Rust) in one click each.
+- **Get a dev setup:** install the usual languages and tools (Git, GitHub CLI, AWS CLI, Google Cloud CLI, C/C++ build tools, Python with pip and venv, Node.js with npm, Java, Go and Rust) in one click each.
 - **Reach it from other machines:** switch Ollama and Open WebUI between *Local Only* and *Full Network* with one click, so other devices on your network can use the models on the laptop.
 - **Keep everything current:** see installed and latest versions, whether each piece updates itself, and update anything that's behind with one button.
 
@@ -39,13 +39,15 @@ Everything is installed the way Ubuntu would install it, so updates take as litt
 Start or stop Docker Engine, Ollama and Open WebUI, and switch Ollama (`:11434`) and Open WebUI (`:3000`) between Local Only (`127.0.0.1`) and Full Network (`0.0.0.0`). Docker volumes are kept. Status updates live.
 
 ### Spending
-Your AWS and Claude costs together, for as many accounts of each as you add:
+Your AWS, Google Cloud and Claude costs together, for as many accounts of each as you add:
 - **This month:** spent so far, projected for the month, and an estimate for next month, in US dollars before tax.
-- **Needs attention:** AWS budgets that are over their limit, have an alert firing or are forecast to go over, and CloudWatch billing alarms that are firing.
-- **Where it goes:** each account's cost; open one for its AWS services, or its Claude plan and API cost by model.
-- **Budgets and alarms:** every AWS budget with how much of it is used, and every billing alarm.
+- **Needs attention:** AWS and Google Cloud budgets that are over their limit, have an alert firing or are forecast to go over, and CloudWatch billing alarms that are firing.
+- **Where it goes:** each account's cost; open one for its cloud services (and Google Cloud projects), or its Claude plan and API cost by model.
+- **Budgets and alarms:** every AWS and Google Cloud budget with how much of it is used, and every billing alarm.
 
 **AWS accounts** are read with the AWS CLI, one CLI profile per account. Add a profile you're already signed in to, or **New sign-in** to run `aws login`, which signs you in in the browser; the panel never sees AWS credentials. The sign-in needs read access to Cost Explorer, Budgets and CloudWatch alarms. Cost Explorer charges $0.01 per request (about 2 per account per read), so its numbers are cached for 6 hours and re-read only when you press **Refresh** or open the page after that. Projections use AWS's own forecast; an account with under about a month of history can't be forecast, so the panel uses the recent daily rate instead (a monthly fee that posts as one charge doesn't skew it).
+
+**Google Cloud** has no API that reports what you've spent, so the panel reads the [billing export to BigQuery](https://cloud.google.com/billing/docs/how-to/export-data-bigquery), the same data the Cloud console's cost reports use. Turn it on once per billing account in the Cloud console under **Billing → Billing export → BigQuery export → Standard usage cost**, choosing a project and dataset; it only holds costs from the day it's turned on, and runs several hours behind. Then install **Google Cloud CLI** from Dev Tools and add the account with its Google sign-in (or **New sign-in**, which runs `gcloud auth login` in the browser) and the export's project and dataset. The panel reads this month's rows with `bq` (a few megabytes, normally within BigQuery's free tier) and budgets from the Cloud Billing Budget API, which must be enabled in the export's project; the account needs at least the Billing Account Viewer role and BigQuery read access to the dataset. Costs billed in another currency are converted to US dollars at Google's rate. Google Cloud has no forecast API, so its projection uses the recent daily rate.
 
 **Claude accounts:** Pro, Max and Team plans have no billing API, so you enter the plan, price, billing period and renewal date once (as shown at claude.ai under Settings, then Billing). If the account's organization also uses the Claude API, add an Admin API key from the Claude Console; the panel then reads actual API cost from Anthropic's Usage and Cost Analytics API, which runs 4 to 24 hours behind. Keys are stored in your GNOME keyring, not in a file. Account settings are in `~/.config/ai-control-panel/finance.json`.
 
@@ -75,8 +77,9 @@ Desktop applications. Each row has an **Open** button.
 Studio's own setup wizard downloads the Android SDK, `adb` and the emulator the first time you open it. Google recommends 16 GB of RAM if you use the emulator.
 
 ### Dev Tools
-Languages and command-line tools, all from Ubuntu's archive (security fixes install automatically), with two exceptions where Ubuntu's copy lags behind:
+Languages and command-line tools, all from Ubuntu's archive (security fixes install automatically), with three exceptions that Ubuntu doesn't carry or where its copy lags behind:
 - **GitHub CLI** comes from GitHub's official apt repo. When the panel installs it, it also adds that repo to unattended-upgrades.
+- **Google Cloud CLI** (`gcloud` and `bq`) comes from Google's official apt repo, signed with the key in `packaging/`. When the panel installs it, it also adds that repo to unattended-upgrades.
 - **AWS CLI** comes from AWS's official installer, set up the way AWS documents for a single user: in `~/.local/aws-cli`, with `aws` in `~/.local/bin`, no sudo. **Install** and **Update** download it, check AWS's PGP signature (key in `packaging/`), and replace the old version. Your settings and credentials in `~/.aws` are kept. It doesn't update itself, so use **Update**.
 
 | Tool | Packages |
@@ -84,6 +87,7 @@ Languages and command-line tools, all from Ubuntu's archive (security fixes inst
 | Git | `git` |
 | GitHub CLI | `gh` (GitHub's apt repo) |
 | AWS CLI | AWS CLI v2 (AWS's installer, in your home folder) |
+| Google Cloud CLI | `google-cloud-cli` (Google's apt repo) |
 | C/C++ build tools | `build-essential` (gcc, g++, make) |
 | Python 3 + pip/venv | `python3`, `python3-pip`, `python3-venv` |
 | Node.js + npm | `nodejs`, `npm` |
@@ -102,12 +106,13 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 - `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `finance.py`, `software.py`).
 - `hardware.py`: reads the processor, memory, graphics cards, the GPUs Ollama uses, and free disk. Run it on its own to print them.
 - `catalog.py`: reads Ollama's library, rates each model for this machine, and downloads and deletes models through Ollama's API. Run it on its own to print the top of the list.
-- `finance.py`: reads AWS costs, forecasts, budgets and billing alarms through the AWS CLI, and Claude plan and API costs. Changes nothing in your accounts. Run it on its own to print what it reads.
+- `finance.py`: reads AWS costs, forecasts, budgets and billing alarms through the AWS CLI, Google Cloud costs and budgets through `bq` and `gcloud`, and Claude plan and API costs. Changes nothing in your accounts. Run it on its own to print what it reads.
 - `versions.py`: reads installed and latest versions and the auto-update status. Runs as your user and changes nothing.
 - `ai_backend.sh`: privileged helper for `systemctl`, `docker` and `apt`. It only runs a fixed set of actions.
 - `user_actions.sh`: installs that go in your home folder (AWS CLI). Runs as you, without sudo.
 - `packaging/claude-desktop-archive-keyring.asc`: public signing key for Anthropic's Claude Desktop apt repo.
 - `packaging/aws-cli-public-key.asc`: AWS's public key for checking the AWS CLI installer (fingerprint `FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C`).
+- `packaging/google-cloud-archive-keyring.asc`: public signing key for Google's Cloud CLI apt repo (fingerprint `35BA A0B3 3E9E B396 F59C A838 C0BA 5CE6 DC63 15A3`).
 - `packaging/install-desktop.sh`: adds the app-menu launcher for the current user.
 
 ## Setup (fresh Ubuntu install)

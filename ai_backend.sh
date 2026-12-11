@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 # Software this helper may install/upgrade through apt.
-APT_WHITELIST=" docker.io claude-desktop code git gh build-essential gcc python3 python3-pip python3-venv nodejs npm default-jdk golang-go rustc cargo "
+APT_WHITELIST=" docker.io claude-desktop code git gh google-cloud-cli build-essential gcc python3 python3-pip python3-venv nodejs npm default-jdk golang-go rustc cargo "
 
 # Every remaining argument must be a whitelisted package name.
 check_pkgs() {
@@ -94,6 +94,25 @@ setup_gh_repo() {
 // Managed by ai-control-panel: auto-update GitHub CLI from GitHub's repo.
 Unattended-Upgrade::Origins-Pattern {
 	"origin=gh,codename=stable,site=cli.github.com";
+};
+EOF
+}
+
+setup_gcloud_repo() {
+  # Google's official apt repo for the Google Cloud CLI (gcloud, bq), as
+  # documented at cloud.google.com/sdk/docs/install. The signing key ships in
+  # packaging/ (fingerprint 35BA A0B3 3E9E B396 F59C A838 C0BA 5CE6 DC63 15A3).
+  install -m 0644 "$SCRIPT_DIR/packaging/google-cloud-archive-keyring.asc" \
+    /usr/share/keyrings/cloud.google.asc
+  if ! grep -rqs "packages.cloud.google.com/apt" /etc/apt/sources.list.d/; then
+    echo "deb [signed-by=/usr/share/keyrings/cloud.google.asc] https://packages.cloud.google.com/apt cloud-sdk main" \
+      > /etc/apt/sources.list.d/google-cloud-sdk.list
+  fi
+  # Let unattended-upgrades keep it current.
+  cat > /etc/apt/apt.conf.d/52ai-control-panel-gcloud <<'EOF'
+// Managed by ai-control-panel: auto-update the Google Cloud CLI from Google's repo.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=cloud-sdk,codename=cloud-sdk,site=packages.cloud.google.com";
 };
 EOF
 }
@@ -244,6 +263,11 @@ case "$ACTION" in
     setup_gh_repo
     apt-get update -q
     apt-get install "${APT_OPTS[@]}" gh
+    ;;
+  gcloud-install)
+    setup_gcloud_repo
+    apt-get update -q
+    apt-get install "${APT_OPTS[@]}" google-cloud-cli
     ;;
   docker-install)
     apt-get update -q

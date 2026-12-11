@@ -53,6 +53,7 @@ DEV_TOOLS = [
     {"key": "git", "name": "Git", "kind": "apt", "pkg": "git"},
     {"key": "gh", "name": "GitHub CLI", "kind": "apt", "pkg": "gh"},
     {"key": "aws", "name": "AWS CLI", "kind": "aws-cli"},
+    {"key": "gcloud", "name": "Google Cloud CLI", "kind": "apt", "pkg": "google-cloud-cli"},
     {"key": "build", "name": "C/C++ build tools", "kind": "apt", "pkg": "gcc",
      "pkgs": ["build-essential"]},
     {"key": "python", "name": "Python 3 + pip/venv", "kind": "apt", "pkg": "python3",
