@@ -26,6 +26,8 @@ If you have an older laptop lying around, you can put Ubuntu on it and let this 
   - [Where software comes from](#where-software-comes-from)
   - [Project structure](#project-structure)
   - [Security](#security)
+- [Author](#author)
+- [License](#license)
 
 ## What it does
 
@@ -259,3 +261,11 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 - The sudoers rule lets your user run `ai_backend.sh` as root. Keep the folder owned by you and writable only by you.
 - Sharing Ollama or Open WebUI with **Your network** makes them reachable by every device on that network. Ollama has no sign-in, so share it only on a network you trust.
 - API keys and Open WebUI sign-ins are kept in your GNOME keyring; passwords are never stored.
+
+## Author
+
+Built by Robin · [robinsons.page](https://robinsons.page) · [LinkedIn](https://www.linkedin.com/in/chellakumar-mark-robinson-manonmani-09762722)
+
+## License
+
+[MIT](https://github.com/mcmrobin/ai-control-panel/blob/main/LICENSE)
