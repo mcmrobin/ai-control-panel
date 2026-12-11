@@ -331,6 +331,7 @@ FIT_LABELS = {
     "slow": "Slow",      # fits, but most of it on the CPU
     "big": "Too big",    # more than this machine's memory
     "disk": "No space",  # fits in memory, not on disk
+    "server": "No server",  # its server can't run on this computer
 }
 
 

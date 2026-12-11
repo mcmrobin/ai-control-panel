@@ -19,11 +19,13 @@ A local model is a stand-in, not a replacement: it's far less capable than Claud
   - [Using a bigger computer's models](#using-a-bigger-computers-models)
   - [Spending](#spending)
   - [Software: AI Stack, Apps and Dev Tools](#software-ai-stack-apps-and-dev-tools)
+  - [Overrides](#overrides)
 - [Setup](#setup)
 - [Technical details](#technical-details)
   - [Coding Tools in detail](#coding-tools-in-detail)
   - [How models are rated](#how-models-are-rated)
   - [Services and connections](#services-and-connections)
+  - [Hugging Face models](#hugging-face-models)
   - [Where spending comes from](#where-spending-comes-from)
   - [Where software comes from](#where-software-comes-from)
   - [Project structure](#project-structure)
@@ -35,8 +37,8 @@ A local model is a stand-in, not a replacement: it's far less capable than Claud
 
 - **Keep working past your Claude limit:** add your local models to VS Code's chat with one click (Ollama's extension, or GitHub Copilot Chat), and pick one when Claude runs out. Open WebUI gives you a chat app on them too.
 - **Use a bigger computer's models:** find computers on your network that share Ollama, and use their models from this one.
-- **Find a model your hardware can run:** the panel reads the processor, memory, graphics card and disk, and rates every model in Ollama's library as fast, runs, slow or too big for this machine. Each model shows a flag for the country it comes from, and only US-made models are listed unless you accept the risk of the others. Download or delete models with one click.
-- **Run local models:** install and control **Ollama** (runs the models) and **Open WebUI** (a ChatGPT-style chat in your browser), with a live check that the two are connected and a one-click fix when they aren't.
+- **Find a model your hardware can run:** the panel reads the processor, memory, graphics card and disk, and rates every model in Ollama's library and on Hugging Face as fast, runs, slow or too big for this machine. Each model shows a flag for the country it comes from, and only US-made models are listed unless you accept the risk of the others. Download or delete models with one click.
+- **Run local models:** install and control **Ollama** (runs the models) and **Open WebUI** (a ChatGPT-style chat in your browser), with a live check that the two are connected and a one-click fix when they aren't. On a computer with a recent NVIDIA graphics card, also **Hugging Face's own server and Chat UI**, for models in Hugging Face's Transformers format.
 - **Share with your network:** let other computers and phones at home use this computer's models.
 - **Track what you spend:** your Claude subscription and API costs, and AWS and Google Cloud, in one place, with projections, budgets and billing alarms.
 - **Install your tools:** Claude Desktop, VS Code and Android Studio, and the usual languages and command-line tools, one click each, kept up to date.
@@ -63,23 +65,32 @@ Why not run Claude Code itself on a local model? It can be done (Ollama offers a
 
 ### Models: pick one that runs well
 
-**Discover** lists the models in [Ollama's library](https://ollama.com/library) that were made in the United States, most popular first, each with a flag for where it comes from and a badge for this machine: Fast, Runs, Slow or Too big. Filter by kind (chat, coding, vision, tool use, thinking, embedding) and by what runs here, and open a model to see who made it and every build with its exact size.
+**Discover** lists the models in [Ollama's library](https://ollama.com/library) or on [Hugging Face](https://huggingface.co/models) that were made in the United States, most popular first, each with a flag for where it comes from and a badge for this machine: Fast, Runs, Slow or Too big. Filter by kind (chat, coding, vision, tool use, thinking, embedding) and by what runs here, and open a model to see who made it and every build with its exact size.
 
 ![The Models page, listing models from Ollama's library with a speed badge for this laptop](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/models.png)
 
-**Installed** lists the models you have, with their size, which are loaded right now and how much of each is on the graphics card. Downloads show progress and can be cancelled; downloading again resumes.
+Switch the list to **Hugging Face** to see the most downloaded chat models there, in both of the formats the panel can run. Each row says which server it runs on:
+
+- **GGUF, runs on Ollama:** GGUF files are built for llama.cpp, which Ollama runs. They download through Ollama itself and show up with your other Ollama models. Open one to pick a quantization; Q4_K_M is the default.
+- **Transformers, runs on the Hugging Face server:** the original weights, built for Hugging Face's Transformers library. They download to Hugging Face's own cache (`~/.cache/huggingface`) and run on the Hugging Face server. On a computer that can't run that server, they're marked **No server** and can't be downloaded.
+
+A model only ever runs on the server it was built for. Typing in the search box also searches Hugging Face itself. Gated models, whose makers ask you to accept a license and sign in on huggingface.co, are listed but can't be downloaded yet.
+
+![Discover switched to Hugging Face: GGUF models that run on Ollama, with their flags and badges](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/models-hf.png)
+
+**Installed** lists the models you have, by the server they run on: **On Ollama** (from Ollama's library, or GGUF from Hugging Face) and **On the Hugging Face Server** (Transformers models), with where each came from, its size, which are loaded right now and how much of each is on the graphics card. Downloads show progress and can be cancelled; downloading again resumes.
 
 ![The Installed tab, listing downloaded models with their size and parameters](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/models-installed.png)
 
 #### Models made outside the United States
 
-Only models made in the United States are shown by default, because the use of some foreign AI models, especially from China, is restricted or under scrutiny in the US. Each model has the flag of the country of the company or lab that made it; a fine-tune of another model also shows the flag of its base model, and counts as made outside the US if its base was. Models the panel can't place show a white flag and are treated as made outside the US.
+Only models made in the United States are shown by default, because the use of some foreign AI models, especially from China, is restricted or under scrutiny in the US. Each model has the flag of the country of the company or lab that made it; a fine-tune of another model also shows the flag of its base model, and counts as made outside the US if its base was. On Hugging Face the panel goes by the account that uploaded the model and the base model Hugging Face records for it; for accounts that only convert other makers' models (such as bartowski or unsloth), the maker is the base model's. Models the panel can't place show a white flag and are treated as made outside the US: downloading one, from Ollama or Hugging Face, asks you to tick that you checked who made it yourself, along with the other statements.
 
-To see the others, tick **Show models made outside the United States (at your own risk)**. A warning comes up, and you have to tick every one of its statements before it lets you go on: that you have checked you're allowed to use these models, that you accept all risk and liability, that every download is between you, Ollama and the model's maker, that you release the author of AI Control Panel from any liability, and that the flags are a best guess. Each model made outside the US asks again, with its own statements, before it downloads. Every acceptance is written, with the time, to `~/.config/ai-control-panel/acknowledgements.log`. The box is unticked again every time the panel starts.
+To see the others, tick **Show models made outside the United States (at your own risk)**. A warning comes up, and you have to tick every one of its statements before it lets you go on: that you have checked you're allowed to use these models, that you accept all risk and liability, that every download is between you, the site it comes from (Ollama or Hugging Face) and the model's maker, that you release the author of AI Control Panel from any liability, and that the flags are a best guess. Each model made outside the US asks again, with its own statements, before it downloads. Every acceptance is written, with the time, to `~/.config/ai-control-panel/acknowledgements.log`. The box is unticked again every time the panel starts. The same switch is on the **Overrides** page.
 
 ![The warning before models made outside the United States are shown, with the statements to tick](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/foreign-dialog.png)
 
-> **Disclaimer.** Where a model comes from is the panel's best guess from its name, kept by hand in `origins.py`. It can be wrong, incomplete or out of date, and it is not legal advice. Whether you may download or use a model is for you to decide, under the laws where you live and work and any rules or contracts you are bound by. Models download straight from Ollama's library to your computer: any download and use is purely between you, Ollama and the model's maker. The author of AI Control Panel is not a party to it and accepts no liability for it. The software is provided "as is", without warranty of any kind, as the [MIT license](https://github.com/mcmrobin/ai-control-panel/blob/main/LICENSE) says.
+> **Disclaimer.** Where a model comes from is the panel's best guess from its name and, on Hugging Face, the account that uploaded it, kept by hand in `origins.py`. It can be wrong, incomplete or out of date, and it is not legal advice. Whether you may download or use a model is for you to decide, under the laws where you live and work and any rules or contracts you are bound by. Models download straight from Ollama's library or Hugging Face to your computer: any download and use is purely between you, that site, the uploader and the model's maker. The author of AI Control Panel is not a party to it and accepts no liability for it. The software is provided "as is", without warranty of any kind, as the [MIT license](https://github.com/mcmrobin/ai-control-panel/blob/main/LICENSE) says.
 
 ### This Machine: what your hardware can run
 
@@ -96,6 +107,8 @@ From that it works out three limits, as model download sizes:
 ### Services: run Ollama and Open WebUI
 
 Start and stop Ollama, Docker and Open WebUI, and choose who can connect to them: **This computer** only, or **Your network**, so a phone or another laptop at home can use the models too. When shared, the panel shows the address other computers use, with a copy button.
+
+On a computer that can run them, **Hugging Face Server** and **Hugging Face Chat UI** are here too. Only one model server runs at a time: starting Ollama while the Hugging Face server runs (or the other way round) offers to stop the other first, unless the computer has enough graphics memory for both (16 GB, and 32 GB of memory) or you allow it on **Overrides**. On a computer that can't run them, they're listed with the minimum requirements it doesn't meet, and their buttons are off.
 
 Under Open WebUI, **Connection to Ollama** checks that Open WebUI can actually reach Ollama and shows how many models it sees. If it can't (Open WebUI then shows no models at all), **Fix** repairs the connection.
 
@@ -130,13 +143,23 @@ The panel only reads; it never changes anything in your accounts. AWS and Google
 
 Three pages install and update everything the laptop needs, each with the same layout: installed version, latest version, whether it updates itself, and an **Install** or **Update** button. Everything is installed the way Ubuntu would install it, so anything from an apt repo also shows up in Ubuntu's Software Updater.
 
-- **AI Stack:** Docker Engine, Ollama and Open WebUI.
+- **AI Stack:** Docker Engine, Ollama and Open WebUI, and the Hugging Face server and Chat UI. Software this computer can't run is listed with the minimum requirements it doesn't meet, and its **Install** button is off, so the same panel works on a computer that can.
 - **Apps:** Claude Desktop, VS Code and Android Studio, each with an **Open** button.
 - **Dev Tools:** Git, GitHub CLI, AWS CLI, Google Cloud CLI, C/C++ build tools, Python, Node.js, Java, Go and Rust.
 
 ![The Dev Tools page, listing each tool with its installed and latest version](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/dev-tools.png)
 
 **Check for updates** re-reads every version, and hovering a row shows full package versions and why it does or doesn't update itself.
+
+### Overrides
+
+The panel's defaults keep you on the safe side; **Overrides** collects the switches that go past them. Each asks you to tick its statements before it turns on, and every acceptance is logged.
+
+- **Let both model servers run at once:** off by default unless this computer has enough graphics memory and memory for a model on each (then it's on, and needs no override). On, both can run, at your own risk: models and other apps may run out of memory or crash.
+- **Show models made outside the United States:** the same switch as on the Models page; off every time the panel starts.
+- **Minimum requirements** are listed, and can't be overridden: software this computer can't run stays listed but can't be installed or started.
+
+![The Overrides page: both model servers, models made outside the US, and minimum requirements not met on this laptop](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/overrides.png)
 
 ## Setup
 
@@ -185,7 +208,16 @@ See [Security](#security) for what the sudoers rule allows.
 - **Finding servers on the network:** the panel checks this computer's local network (up to 1,024 addresses, about 10 seconds) for Ollama on port 11434 and Open WebUI on ports 3000 and 8080, and confirms each by asking it what it is (Ollama's `/api/version`, Open WebUI's `/api/config`). Docker and virtual-machine networks are skipped.
 - A shared Ollama has no sign-in, so anyone on that network can use it. A remote Ollama is checked every 20 seconds.
 - **Open WebUI sign-in:** the panel signs in with your email and password (or takes an API key from Settings, then Account, in that Open WebUI) and keeps only the session token it gets back, in your GNOME keyring, never the password. Switching back to this computer's Open WebUI deletes the token.
-- Settings are in `~/.config/ai-control-panel/servers.json`.
+- Settings are in `~/.config/ai-control-panel/servers.json`, and the Overrides in `overrides.json` next to it.
+
+### Hugging Face models
+
+- **Listing:** Hugging Face's public API (`/api/models`), the most downloaded text-generation and image-text-to-text models, with their format, parameter count, base model and gated status. Cached for 6 hours. Sizes are estimates from the parameter count: about 4.8 bits a parameter for GGUF (Q4_K_M), the stored weight types for Transformers.
+- **GGUF downloads** go through Ollama as `hf.co/<repo>:<quantization>`, Ollama's own way of pulling from Hugging Face.
+- **Transformers downloads** are done by the panel into Hugging Face's standard cache layout (`~/.cache/huggingface/hub`, or `$HF_HOME/hub`), so every Hugging Face tool finds them: only the config, tokenizer and safetensors weights, checked against their sizes, and resumed if stopped.
+- **The Hugging Face server** is Transformers' own `transformers serve` (an OpenAI-style API on `127.0.0.1:8000`), installed with PyTorch in a Python environment in `~/.local/share/ai-control-panel/hf-server` and run by a systemd user service, `ai-hf-server`. It runs with `HF_HUB_OFFLINE=1`, so it only serves models you downloaded on the Models page and never fetches one itself.
+- **Its minimum requirements:** an NVIDIA graphics card of the Turing generation or newer (CUDA compute capability 7.5: RTX 20 series, GTX 16 series or later), because PyTorch's builds from 2.15 no longer support older cards; 8 GB of graphics memory, since it runs models at full size; 16 GB of memory; and 20 GB free. The install action checks them again before it installs anything.
+- **Chat UI** is Hugging Face's official `ghcr.io/huggingface/chat-ui-db` image (with MongoDB inside), on the host's network at `127.0.0.1:3001`, pointed at the Hugging Face server. Its chats are kept in the `chat-ui` Docker volume. It needs Docker, 8 GB of memory, and a computer that can run the Hugging Face server.
 
 ### Where spending comes from
 
@@ -218,6 +250,8 @@ Keys are stored in your GNOME keyring, not in a file. Account settings are in `~
 | Docker Engine | Ubuntu archive (`docker.io`) | Yes, security updates via unattended-upgrades |
 | Ollama | Official `ollama.com/install.sh` (no apt repo exists) | No. Use **Update** |
 | Open WebUI | Official Docker image `ghcr.io/open-webui/open-webui:main` | No. **Update** pulls the new image and keeps your data volume |
+| Hugging Face server | `transformers[serving]`, `torch` and `accelerate` from PyPI, in its own Python environment in your home folder | No. **Update** upgrades them |
+| Hugging Face Chat UI | Official Docker image `ghcr.io/huggingface/chat-ui-db:latest` | No. **Update** pulls the new image and keeps your data volume |
 
 **Apps**
 
@@ -259,16 +293,19 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 ### Project structure
 
 - `app.py`: starts the GTK 4 / libadwaita app. Launching it again brings the open window to the front.
-- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `coding.py`, `finance.py`, `software.py`), `remote.py`, the dialogs for finding servers on the network and signing in to Open WebUI, and `risk.py`, the warnings before models made outside the United States are shown or downloaded.
+- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `coding.py`, `finance.py`, `software.py`), `overrides.py`, `remote.py`, the dialogs for finding servers on the network and signing in to Open WebUI, and `risk.py`, the warnings with statements to tick: before models made outside the United States are shown or downloaded, and before both model servers may run at once.
 - `hardware.py`: reads the processor, memory, graphics cards, the GPUs Ollama uses, and free disk. Run it on its own to print them.
-- `origins.py`: the country each model family comes from, by name (a hand-kept table). Run it on its own to print every model in the library with its flag.
+- `origins.py`: the country each model family comes from, by name, and each Hugging Face account (hand-kept tables). Run it on its own to print every model in the library with its flag.
+- `hf.py`: Hugging Face's models: lists them, downloads Transformers models into Hugging Face's cache, and lists and deletes the ones you have. Run it on its own to print the top of the list.
+- `requirements.py`: the minimum requirements for the Hugging Face server and Chat UI, and whether both model servers fit at once. Run it on its own to check this computer.
+- `overrides.py`: the Overrides you turned on, in `~/.config/ai-control-panel/overrides.json`.
 - `catalog.py`: reads Ollama's library, rates each model for this machine, and downloads and deletes models through Ollama's API. Run it on its own to print the top of the list.
 - `servers.py`: which Ollama and Open WebUI the panel uses, network discovery, and Open WebUI sign-in. Run it on its own to search the network and print what it finds.
 - `coding.py`: checks VS Code and its extensions, installs Ollama's extension, and opens VS Code.
 - `finance.py`: reads AWS costs, forecasts, budgets and billing alarms through the AWS CLI, Google Cloud costs and budgets through `bq` and `gcloud`, and Claude plan and API costs. Changes nothing in your accounts. Run it on its own to print what it reads.
 - `versions.py`: reads installed and latest versions and the auto-update status. Runs as your user and changes nothing.
 - `ai_backend.sh`: privileged helper for `systemctl`, `docker` and `apt`. It only runs a fixed set of actions, and checks every address and model name it's given.
-- `user_actions.sh`: installs that go in your home folder (AWS CLI). Runs as you, without sudo.
+- `user_actions.sh`: installs that go in your home folder (AWS CLI, the Hugging Face server) and the Hugging Face server's start and stop. Runs as you, without sudo.
 - `packaging/webui_ollama.py`: checks and fixes Open WebUI's saved Ollama connections; `ai_backend.sh` runs it inside the Open WebUI container.
 - `packaging/install-desktop.sh`: adds the app-menu launcher for the current user.
 - `packaging/claude-desktop-archive-keyring.asc`: public signing key for Anthropic's Claude Desktop apt repo.

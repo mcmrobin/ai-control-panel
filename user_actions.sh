@@ -45,7 +45,44 @@ aws_cli_install() {
   done
 }
 
+# The Hugging Face server: Transformers' own `transformers serve`, in a Python
+# virtual environment in your home folder, run by a systemd user service on
+# 127.0.0.1:8000 (an OpenAI-style API). HF_HUB_OFFLINE=1 keeps it to models
+# already downloaded (Models page), so nothing downloads behind your back.
+HF_DIR="$HOME/.local/share/ai-control-panel/hf-server"
+HF_UNIT="ai-hf-server.service"
+HF_PORT=8000
+
+hf_server_install() {
+  python3 "$HERE/requirements.py" --check hf-server || exit 1
+  python3 -c 'import ensurepip' 2>/dev/null \
+    || die "Python's venv module is missing: install 'Python 3 + pip/venv' in Dev Tools first."
+  [ -x "$HF_DIR/bin/python" ] || python3 -m venv "$HF_DIR"
+  "$HF_DIR/bin/pip" install --quiet --upgrade pip
+  "$HF_DIR/bin/pip" install --quiet --upgrade "transformers[serving]" torch accelerate
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/$HF_UNIT" <<EOF
+[Unit]
+Description=Hugging Face server (transformers serve) for AI Control Panel
+
+[Service]
+Environment=HF_HUB_OFFLINE=1
+ExecStart=$HF_DIR/bin/transformers serve --host 127.0.0.1 --port $HF_PORT
+Restart=on-failure
+EOF
+  systemctl --user daemon-reload
+}
+
+hf_server_status() {
+  if [ ! -f "$HOME/.config/systemd/user/$HF_UNIT" ]; then echo missing; return; fi
+  systemctl --user is-active "$HF_UNIT" 2>/dev/null || true
+}
+
 case "${1:-}" in
   aws-cli-install) aws_cli_install ;;
+  hf-server-install|hf-server-update) hf_server_install ;;
+  hf-server-start) systemctl --user start "$HF_UNIT" ;;
+  hf-server-stop) systemctl --user stop "$HF_UNIT" ;;
+  hf-server-status) hf_server_status ;;
   *) die "Unknown action: ${1:-}" ;;
 esac

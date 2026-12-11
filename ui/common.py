@@ -28,7 +28,7 @@ CSS = b"""
 .badge.gpu  { background: color-mix(in srgb, var(--success-color) 20%, transparent); color: var(--success-color); }
 .badge.ok   { background: color-mix(in srgb, var(--accent-color) 20%, transparent); color: var(--accent-color); }
 .badge.slow { background: color-mix(in srgb, var(--warning-color) 20%, transparent); color: var(--warning-color); }
-.badge.big, .badge.disk { background: color-mix(in srgb, var(--error-color) 15%, transparent); color: var(--error-color); }
+.badge.big, .badge.disk, .badge.server { background: color-mix(in srgb, var(--error-color) 15%, transparent); color: var(--error-color); }
 .status-on  { color: var(--success-color); font-weight: bold; }
 .status-off { color: var(--error-color); font-weight: bold; }
 .size { font-feature-settings: "tnum"; }
@@ -106,7 +106,7 @@ def group_add(group, row):
 
 
 def set_badge(lbl, level, text):
-    for c in ("gpu", "ok", "slow", "big", "disk"):
+    for c in ("gpu", "ok", "slow", "big", "disk", "server"):
         lbl.remove_css_class(c)
     lbl.add_css_class("badge")
     lbl.add_css_class(level)

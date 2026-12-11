@@ -31,12 +31,18 @@ USER_AGENT = "ai-control-panel"
 #   webui          - Docker image, versions from GitHub releases
 #   android-studio - Google's official Linux tarball, unpacked to /opt
 #   aws-cli        - AWS's official installer, in your home folder (no sudo)
+#   hf-server      - Transformers' `transformers serve`, in a Python venv in your home folder
+#   chat-ui        - Hugging Face's Chat UI Docker image
+# "requires": a check in requirements.py; when this computer doesn't meet it,
+# the item is listed but can't be installed.
 # For apt items, "pkg" is the package whose version is shown and "pkgs"
 # (default: [pkg]) is what Install/Update act on.
 AI_STACK = [
     {"key": "docker", "name": "Docker Engine", "kind": "apt", "pkg": "docker.io"},
     {"key": "ollama", "name": "Ollama", "kind": "ollama"},
     {"key": "webui", "name": "Open WebUI", "kind": "webui"},
+    {"key": "hfserver", "name": "Hugging Face server", "kind": "hf-server", "requires": "hf-server"},
+    {"key": "chatui", "name": "Hugging Face Chat UI", "kind": "chat-ui", "requires": "chat-ui"},
 ]
 
 APPS = [
@@ -262,6 +268,54 @@ def webui_info():
     return res
 
 
+HF_PYTHON = os.path.expanduser("~/.local/share/ai-control-panel/hf-server/bin/python")
+CHATUI_MARKER = "/var/lib/ai-control-panel/chat-ui-image"
+
+
+def hf_server_info():
+    res = {"installed": None, "latest": None, "auto": False,
+           "auto_detail": "manual (pip, in its own Python environment)", "update": False, "error": None}
+    if os.path.exists(HF_PYTHON):
+        out = subprocess.run([HF_PYTHON, "-c", "import transformers; print(transformers.__version__)"],
+                             capture_output=True, text=True, timeout=60)
+        res["installed"] = out.stdout.strip() or None
+    try:
+        req = urllib.request.Request("https://pypi.org/pypi/transformers/json",
+                                     headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            res["latest"] = json.load(r)["info"]["version"]
+    except Exception:
+        pass
+    if res["installed"] and res["latest"]:
+        res["update"] = _semver_tuple(res["latest"]) > _semver_tuple(res["installed"])
+    return res
+
+
+def chat_ui_info():
+    """Installed: the date of the image the panel pulled (it has no version API)."""
+    res = {"installed": None, "latest": None, "auto": False,
+           "auto_detail": "manual (pull new Docker image)", "update": False, "error": None}
+    try:
+        with open(CHATUI_MARKER) as f:
+            res["installed"] = f.read().strip()[:10] or None
+    except OSError:
+        pass
+    try:
+        req = urllib.request.Request("https://api.github.com/repos/huggingface/chat-ui/releases/latest",
+                                     headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            rel = json.load(r)
+        res["latest"] = rel.get("tag_name")
+        res["latest_date"] = rel.get("published_at", "")[:10] or None
+    except Exception:
+        pass
+    if res["installed"] and res.get("latest_date"):   # a release newer than the image
+        res["update"] = res["latest_date"] > res["installed"]
+    if res["installed"]:
+        res["installed"] = f"image of {res['installed']}"
+    return res
+
+
 # ------------------------------------------------------ Android Studio ----
 
 STUDIO_DIR = "/opt/android-studio"
@@ -370,6 +424,10 @@ def get_info(item, apt=None):
             return android_studio_info()
         if item["kind"] == "aws-cli":
             return aws_cli_info()
+        if item["kind"] == "hf-server":
+            return hf_server_info()
+        if item["kind"] == "chat-ui":
+            return chat_ui_info()
     except Exception as e:  # never let one bad check kill the panel
         return {"installed": None, "latest": None, "auto": False, "auto_detail": "",
                 "update": False, "error": str(e)}

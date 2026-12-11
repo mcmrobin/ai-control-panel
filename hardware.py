@@ -61,15 +61,20 @@ def memory():
 
 
 def _nvidia():
-    out = _run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used",
+    out = _run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,compute_cap",
                 "--format=csv,noheader,nounits"]) if shutil.which("nvidia-smi") else ""
     gpus = []
     for line in out.strip().splitlines():
         parts = [p.strip() for p in line.split(",")]
         if len(parts) >= 3 and parts[1].isdigit():
+            try:   # CUDA compute capability, e.g. 6.1 for Pascal, 8.6 for Ampere
+                cc = float(parts[3]) if len(parts) > 3 else None
+            except ValueError:
+                cc = None
             gpus.append({"vendor": "NVIDIA", "name": parts[0],
                          "vram": int(parts[1]) * 1024 ** 2,
-                         "vram_used": int(parts[2]) * 1024 ** 2 if parts[2].isdigit() else 0})
+                         "vram_used": int(parts[2]) * 1024 ** 2 if parts[2].isdigit() else 0,
+                         "compute": cc})
     return gpus
 
 

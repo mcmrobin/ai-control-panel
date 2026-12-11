@@ -7,6 +7,10 @@ ACTION=$1
 MODE=$2
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WEBUI_IMAGE="ghcr.io/open-webui/open-webui:main"
+# Hugging Face's Chat UI, with its MongoDB inside. It chats through the
+# Hugging Face server on 127.0.0.1:8000 and listens on 127.0.0.1:3001.
+CHATUI_IMAGE="ghcr.io/huggingface/chat-ui-db:latest"
+CHATUI_MARKER="/var/lib/ai-control-panel/chat-ui-image"
 export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
@@ -67,6 +71,26 @@ webui_ollama() {
     return
   fi
   docker exec -i open-webui python3 - "$@" < "$SCRIPT_DIR/packaging/webui_ollama.py"
+}
+
+# (Re)create the chat-ui container, keeping its data volume. Host networking,
+# so it reaches the Hugging Face server on 127.0.0.1. Not restarted at boot:
+# start it on Services, with the Hugging Face server.
+chatui_recreate() {
+  docker rm -f chat-ui >/dev/null 2>&1 || true
+  docker create --network=host \
+    -e HOST=127.0.0.1 -e PORT=3001 \
+    -e OPENAI_BASE_URL=http://127.0.0.1:8000/v1 -e OPENAI_API_KEY=local \
+    -v chat-ui:/data \
+    --name chat-ui "$CHATUI_IMAGE" >/dev/null
+  mkdir -p "$(dirname "$CHATUI_MARKER")"
+  docker image inspect -f '{{.Created}}' "$CHATUI_IMAGE" > "$CHATUI_MARKER"
+}
+
+chatui_state() {
+  if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^chat-ui$'; then echo running
+  elif docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^chat-ui$'; then echo stopped
+  else echo missing; fi
 }
 
 # An http(s) address with a host and port, nothing else (it reaches root-run code).
@@ -259,8 +283,9 @@ case "$ACTION" in
         W_STATE="missing"
       fi
       W_NET=$(webui_net_mode)
+      C_STATE=$(chatui_state)
     fi
-    echo "$D_STATE|$O_STATE|$O_NET|$W_STATE|$W_NET"
+    echo "$D_STATE|$O_STATE|$O_NET|$W_STATE|$W_NET|${C_STATE:-stopped}"
     ;;
   docker-start)
     systemctl start docker
@@ -332,6 +357,14 @@ case "$ACTION" in
     [ "$MODE" = "network" ] || MODE=local
     webui_recreate "$MODE"
     ;;
+  chatui-start)
+    systemctl is-active --quiet docker || systemctl start docker
+    docker ps -a --format '{{.Names}}' | grep -q '^chat-ui$' || chatui_recreate
+    docker start chat-ui >/dev/null
+    ;;
+  chatui-stop)
+    docker stop chat-ui
+    ;;
 
   # ---------------- software install / update ----------------
   apt-refresh)
@@ -389,6 +422,16 @@ case "$ACTION" in
     if ! docker ps -a --format '{{.Names}}' | grep -q '^open-webui$'; then
       webui_recreate local
     fi
+    ;;
+  chatui-install|chatui-update)
+    python3 "$SCRIPT_DIR/requirements.py" --check chat-ui || exit 1
+    systemctl is-active --quiet docker || systemctl start docker
+    WAS_RUNNING=false
+    [ "$(chatui_state)" = running ] && WAS_RUNNING=true
+    docker pull "$CHATUI_IMAGE"
+    chatui_recreate
+    [ "$WAS_RUNNING" = true ] && docker start chat-ui >/dev/null
+    docker image prune -f >/dev/null 2>&1 || true
     ;;
   webui-update)
     systemctl is-active --quiet docker || systemctl start docker

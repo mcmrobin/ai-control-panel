@@ -6,6 +6,8 @@ import time
 
 from gi.repository import Adw, GLib, Gtk
 
+import overrides
+import requirements
 import versions
 import servers
 from ui.coding import CodingPage
@@ -13,6 +15,7 @@ from ui.finance import FinancePage
 from ui.common import APP_TITLE, BACKEND, USER_ACTIONS, label, run_async
 from ui.machine import MachinePage
 from ui.models import ModelsPage
+from ui.overrides import OverridesPage
 from ui.services import ServicesPage
 from ui.software import GROUPS, SoftwarePage
 
@@ -43,6 +46,7 @@ class Window(Adw.ApplicationWindow):
             "models": ModelsPage(self),
             "coding": CodingPage(self),
             "finance": FinancePage(self),
+            "overrides": OverridesPage(self),
         }
         for key, title, icon, items, note in GROUPS:
             p = SoftwarePage(self, key, title, icon, items, note)
@@ -69,7 +73,8 @@ class Window(Adw.ApplicationWindow):
         self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.nav.add_css_class("navigation-sidebar")
         self.nav_keys = []
-        sections = [(None, ["machine", "services", "models", "coding", "finance"]),
+        self.status = {}
+        sections = [(None, ["machine", "services", "models", "coding", "finance", "overrides"]),
                     ("Software", [g[0] for g in GROUPS])]
         for heading, keys in sections:
             for i, key in enumerate(keys):
@@ -137,6 +142,11 @@ class Window(Adw.ApplicationWindow):
     def set_hardware(self, hw):
         self.hw = hw
         self.pages["models"].on_hardware()
+        self.pages["overrides"].refresh()
+        for p in self.software:
+            p.on_hardware()
+        if self.status:
+            self.pages["services"].show_state(self.status)
 
     def toast(self, text):
         self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
@@ -202,12 +212,17 @@ class Window(Adw.ApplicationWindow):
                                  timeout=15)
             if res.returncode != 0 or "|" not in res.stdout:
                 return None
-            d, o, onet, w, wnet = res.stdout.strip().split("|")
-            return {"docker": d, "ollama": o, "ollama_net": onet, "webui": w, "webui_net": wnet}
+            parts = res.stdout.strip().split("|") + ["stopped"]
+            d, o, onet, w, wnet, chat = parts[:6]
+            hf = subprocess.run([USER_ACTIONS, "hf-server-status"], capture_output=True, text=True,
+                                timeout=10).stdout.strip() or "inactive"
+            return {"docker": d, "ollama": o, "ollama_net": onet, "webui": w, "webui_net": wnet,
+                    "chatui": chat, "hf": hf}
 
         def done(s, err):
             if not s:
                 return
+            self.status = s
             self.webui_state = s["webui"] if s["docker"] == "active" else "unknown"
             self.pages["services"].show_state(s)
             self._check_connection(s)
@@ -215,6 +230,30 @@ class Window(Adw.ApplicationWindow):
                 self.pages["models"].show_server(None, s["ollama"] == "active", s["ollama"])
         run_async(read, done)
         self._check_remote()
+
+    # ------------------------------------------------------- model servers ----
+
+    def start_server(self, kind):
+        """Start Ollama ("ollama") or the Hugging Face server ("hf"). Only one
+        runs at a time unless this computer can hold both, or you allowed it on
+        Overrides: starting one then offers to stop the other first."""
+        names = {"ollama": "Ollama", "hf": "the Hugging Face server"}
+        actions = {"ollama": (["ollama-start"], ["ollama-stop"], False),
+                   "hf": (["hf-server-start"], ["hf-server-stop"], True)}
+        other = "hf" if kind == "ollama" else "ollama"
+        start, _stop, user = actions[kind]
+        go = lambda: self.exec_backend(start, f"Starting {names[kind]}", user=user)
+        if self.status.get(other) != "active" or overrides.both_servers_allowed(self.hw):
+            go()
+            return
+        _ok, reason = requirements.both_servers(self.hw)
+        _s, stop, other_user = actions[other]
+        self.confirm(f"Stop {names[other]} and start {names[kind]}?",
+                     f"Only one model server runs at a time on this computer: {reason}. Stopping "
+                     f"{names[other]} ends any chats or coding sessions using it.\n\nYou can let "
+                     "both run at once on Overrides, at your own risk.",
+                     "Stop and Start", lambda: self.exec_backend(
+                         stop, f"Stopping {names[other]}", user=other_user, then=go))
 
     def sources_changed(self):
         """The model server or Open WebUI moved (Services): re-check and refresh what uses them."""

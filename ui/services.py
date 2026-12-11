@@ -5,6 +5,8 @@ import webbrowser
 from gi.repository import Adw, Gdk, Gtk
 
 import hardware
+import overrides
+import requirements
 import servers
 from ui.common import button, label
 from ui.remote import FindDialog, sign_in
@@ -81,15 +83,16 @@ class ServicesPage:
 
         # ---- Ollama on this computer
         self.ollama_group, self.ollama_status = self._service(
-            "Ollama on This Computer", "Runs models on this computer's own hardware.",
-            "ollama-start", "ollama-stop", "Ollama")
+            "Ollama on This Computer", "Runs models on this computer's own hardware: models from "
+            "Ollama's library, and GGUF models from Hugging Face.",
+            lambda: win.start_server("ollama"), ["ollama-stop"], "Ollama")
         self.ollama_reach, self.ollama_tg, self.ollama_copy = self._reach(
             self.ollama_group, "ollama", "ollama-net", 11434, "Ollama")
 
         # ---- Docker (Open WebUI runs in it)
         self.docker_group, self.docker_status = self._service(
-            "Docker Engine", "Runs Open WebUI on this computer. Its volumes are kept when stopped.",
-            "docker-start", "docker-stop", "Docker Engine")
+            "Docker Engine", "Runs Open WebUI and Chat UI on this computer. Their data is kept when "
+            "stopped.", ["docker-start"], ["docker-stop"], "Docker Engine")
 
         # ---- Open WebUI
         g = Adw.PreferencesGroup(title="Open WebUI", description="Chat with your models in the browser.")
@@ -129,22 +132,82 @@ class ServicesPage:
         self.conn_row.add_suffix(self.fix_btn)
         g.add(self.conn_row)
         self.page.add(g)
+
+        # ---- Hugging Face server and Chat UI (only on hardware that can run them)
+        self.hf_group, self.hf_status = self._service(
+            "Hugging Face Server", "Runs Transformers models downloaded from Hugging Face (Models › "
+            "Discover › Hugging Face) on this computer's graphics card, at http://localhost:8000. "
+            "GGUF models from Hugging Face run on Ollama instead.",
+            lambda: win.start_server("hf"), ["hf-server-stop"], "the Hugging Face server", user=True)
+        self.hf_req = self._requirement_row(self.hf_group)
+        self.both_row = Adw.ActionRow(title="Ollama at the same time")
+        self.both_row.add_suffix(button("Overrides…", lambda: win.show_page("overrides"), ("flat",)))
+        self.hf_group.add(self.both_row)
+
+        self.chat_group, self.chat_status = self._service(
+            "Hugging Face Chat UI", "Hugging Face's own chat app, in the browser at "
+            "http://localhost:3001. It chats with the models on the Hugging Face server, as Open "
+            "WebUI does with Ollama.", ["chatui-start"], ["chatui-stop"], "Chat UI")
+        self.chat_open = button("Open", lambda: webbrowser.open("http://localhost:3001"), ("flat",),
+                                icon="web-browser-symbolic")
+        self.chat_group.set_header_suffix(self.chat_open)
+        self.chat_req = self._requirement_row(self.chat_group)
         self._show_sources()
 
     # ---------------------------------------------------------- building ----
 
-    def _service(self, title, desc, start, stop, name):
+    def _service(self, title, desc, start, stop, name, user=False):
+        """start/stop: backend arguments, or a function to call."""
         group = Adw.PreferencesGroup(title=title, description=desc)
         row = Adw.ActionRow(title="Status")
         st = label("Checking…", ("dim-label",))
         row.add_suffix(st)
-        row.add_suffix(button("", lambda: self.win.exec_backend([start], f"Starting {name}"),
-                              ("flat",), icon="media-playback-start-symbolic", tooltip=f"Start {name}"))
-        row.add_suffix(button("", lambda: self.win.exec_backend([stop], f"Stopping {name}"),
-                              ("flat",), icon="media-playback-stop-symbolic", tooltip=f"Stop {name}"))
+
+        def run(action, verb):
+            if callable(action):
+                return action
+            return lambda: self.win.exec_backend(action, f"{verb} {name}", user=user)
+        st._buttons = [button("", run(start, "Starting"), ("flat",),
+                              icon="media-playback-start-symbolic", tooltip=f"Start {name}"),
+                       button("", run(stop, "Stopping"), ("flat",),
+                              icon="media-playback-stop-symbolic", tooltip=f"Stop {name}")]
+        for b in st._buttons:
+            row.add_suffix(b)
         group.add(row)
         self.page.add(group)
         return group, st
+
+    @staticmethod
+    def _requirement_row(group):
+        row = Adw.ActionRow(title="Can't run on this computer", subtitle_selectable=True)
+        icon = Gtk.Image(icon_name="dialog-warning-symbolic")
+        icon.add_css_class("warning")
+        row.add_prefix(icon)
+        row.set_visible(False)
+        group.add(row)
+        return row
+
+    def _show_requirements(self, s):
+        hw = self.win.hw
+        for status, req, check in ((self.hf_status, self.hf_req, requirements.hf_server),
+                                   (self.chat_status, self.chat_req, requirements.chat_ui)):
+            ok, why = check(hw) if hw else (True, [])
+            req.set_subtitle(requirements.sentence(why) + " Installing it on AI Stack is turned off."
+                             if not ok else "")
+            req.set_visible(not ok)
+            for b in status._buttons:
+                b.set_sensitive(ok)
+            if status is self.chat_status:
+                self.chat_open.set_sensitive(ok and s.get("chatui") == "running")
+        both, reason = requirements.both_servers(hw) if hw else (False, "")
+        if both:
+            self.both_row.set_subtitle(f"Allowed: {reason[:1].upper() + reason[1:]}.")
+        elif overrides.load()["both_servers"]:
+            self.both_row.set_subtitle("Allowed by your override, at your own risk. "
+                                       f"{reason[:1].upper() + reason[1:]}.")
+        else:
+            self.both_row.set_subtitle("One at a time: starting one stops the other. "
+                                       f"{reason[:1].upper() + reason[1:]}.")
 
     def _reach(self, group, key, action, port, name):
         row = Adw.ActionRow(title="Who can connect", subtitle="Checking…")
@@ -187,7 +250,8 @@ class ServicesPage:
                                           "Ollama shared with the network?")
                 _set_icon(self.src_icon, "bad")
         self.ollama_group.set_description(
-            "Runs models on this computer's own hardware." if not o else
+            "Runs models on this computer's own hardware: models from Ollama's library, and GGUF "
+            "models from Hugging Face." if not o else
             f"Not in use: the model server is {servers.label(o)}. You can still run it here, "
             "for example to share it with other computers.")
 
@@ -196,8 +260,8 @@ class ServicesPage:
         for r in (self.webui_row, self.webui_reach, self.conn_row):
             r.set_visible(not w)
         self.docker_group.set_description(
-            "Runs Open WebUI on this computer. Its volumes are kept when stopped." if not w else
-            "Runs Open WebUI on this computer, which isn't in use now.")
+            "Runs Open WebUI and Chat UI on this computer. Their data is kept when stopped." if not w
+            else "Runs Open WebUI on this computer, which isn't in use now, and Chat UI.")
         if w:
             self.webui_remote_row.set_title(servers.label(w))
             info = self.remote_info.get("webui")
@@ -386,3 +450,12 @@ class ServicesPage:
                  ("Not installed" if s["webui"] == "missing" else "Stopped"), up)
         _set_toggle(self.webui_tg, s["webui_net"])
         self._show_reach(self.webui_reach, self.webui_copy, 3000, s["webui_net"])
+        show(self.hf_status, state(s.get("hf", "missing")), s.get("hf") == "active")
+        chat = s.get("chatui", "missing")
+        if chat == "missing":
+            show(self.chat_status, "Not installed", False)
+        elif not docker_on:
+            show(self.chat_status, "Docker is off", False)
+        else:
+            show(self.chat_status, "Running" if chat == "running" else "Stopped", chat == "running")
+        self._show_requirements(s)

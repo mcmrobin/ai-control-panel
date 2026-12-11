@@ -4,22 +4,28 @@ import time
 
 from gi.repository import Adw, Gtk
 
+import requirements
 import versions
 from ui.common import button, label
+
+REQUIRES = {"hf-server": requirements.hf_server, "chat-ui": requirements.chat_ui}
 
 # Items with their own install routine in ai_backend.sh (repo setup etc.);
 # other apt items are installed with the generic apt-install action.
 SPECIAL_INSTALL = {"docker": "docker-install", "ollama": "ollama-install", "webui": "webui-install",
                    "claude": "claude-install", "vscode": "vscode-install", "gh": "gh-install",
-                   "studio": "android-studio-install", "gcloud": "gcloud-install"}
+                   "studio": "android-studio-install", "gcloud": "gcloud-install",
+                   "chatui": "chatui-install"}
 # Items installed into your home folder by user_actions.sh (no sudo).
-USER_INSTALL = {"aws": "aws-cli-install"}
+USER_INSTALL = {"aws": "aws-cli-install", "hfserver": "hf-server-install"}
 
 GROUPS = [
     ("stack", "AI Stack", "network-server-symbolic", versions.AI_STACK,
      "What runs your local models. Docker comes from Ubuntu, so its security fixes install "
-     "automatically. Ollama and Open WebUI have no apt repo: update them here. Start, stop "
-     "and network settings are on Services."),
+     "automatically. Ollama, Open WebUI and the Hugging Face server and Chat UI have no apt "
+     "repo: update them here. The Hugging Face server needs a recent NVIDIA graphics card; "
+     "on a computer without one it's listed but can't be installed. Start, stop and network "
+     "settings are on Services."),
     ("apps", "Apps", "view-app-grid-symbolic", versions.APPS,
      "Desktop apps. Claude Desktop and VS Code come from their makers' apt repos and update "
      "automatically. Android Studio is Google's official download: update it here (close it "
@@ -37,6 +43,7 @@ class SoftwarePage:
         self.page = Adw.PreferencesPage()
         self.widget = self.page
         self.rows = {}
+        self.results = None
 
         group = Adw.PreferencesGroup(title=title)
         box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
@@ -68,10 +75,15 @@ class SoftwarePage:
     def on_show(self):
         pass
 
+    def on_hardware(self):
+        if self.results is not None:
+            self.show_versions(self.results)
+
     def set_busy(self, busy):
         self.check_btn.set_sensitive(not busy)
 
     def show_versions(self, results):
+        self.results = results
         for key, r in self.rows.items():
             item, info = r["item"], results.get(key) or {}
             r["info"] = info
@@ -92,13 +104,21 @@ class SoftwarePage:
                     lt += " (new build)"  # same upstream version, new package revision
                 parts.append(f"Latest {lt}")
             parts.append("Updates automatically" if info.get("auto") else "Manual updates")
+            check = REQUIRES.get(item.get("requires"))
+            met, why = check(self.win.hw) if check and self.win.hw else (True, [])
+            if not met:
+                parts = [requirements.sentence(why)]
             r["row"].set_subtitle(" · ".join(parts))
             r["row"].set_tooltip_text(self._detail(info))
 
             btn = r["action"]
             for c in ("suggested-action", "flat"):
                 btn.remove_css_class(c)
-            if info.get("update"):
+            if not met and not installed:
+                btn.set_label("Can't install")
+                btn.add_css_class("flat")
+                btn.set_sensitive(False)
+            elif info.get("update"):
                 btn.set_label("Update")
                 btn.add_css_class("suggested-action")
                 btn.set_sensitive(True)
@@ -146,7 +166,8 @@ class SoftwarePage:
                 args = ["apt-upgrade"] + list(dict.fromkeys([item["pkg"]] + pkgs))
             else:
                 args = {"ollama": ["ollama-update"], "webui": ["webui-update"],
-                        "android-studio": ["android-studio-install"]}[item["kind"]]
+                        "android-studio": ["android-studio-install"],
+                        "chat-ui": ["chatui-update"]}[item["kind"]]
         else:
             verb = "Install"
             args = [SPECIAL_INSTALL[item["key"]]] if item["key"] in SPECIAL_INSTALL \
@@ -161,6 +182,15 @@ class SoftwarePage:
             if verb == "Install":
                 detail += ("Also installs USB debugging rules and adds you to the kvm group for "
                            "the emulator (log out and back in for that to apply).\n\n")
+        elif item["kind"] == "hf-server":
+            detail = ("Installs Hugging Face's Transformers server with PyTorch (several GB) in its "
+                      "own Python environment in ~/.local/share/ai-control-panel, and a service "
+                      "that runs it on http://localhost:8000 when you start it on Services. It only "
+                      "serves models already downloaded on the Models page.\n\n")
+        elif item["kind"] == "chat-ui":
+            detail = ("Pulls Hugging Face's Chat UI Docker image (with its MongoDB database) and "
+                      "sets it up to chat with the Hugging Face server, at http://localhost:3001. "
+                      "Your chats are kept in its Docker volume.\n\n")
         elif item["kind"] == "aws-cli":
             detail = ("Downloads AWS's official installer (about 80 MB), checks AWS's signature "
                       "and installs it to ~/.local/aws-cli for your user only. Your AWS settings "

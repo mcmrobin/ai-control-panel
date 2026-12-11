@@ -1,5 +1,7 @@
-"""Models: discover models from Ollama's library that run here, and manage
-the ones installed."""
+"""Models: discover models from Ollama's library or Hugging Face that run
+here, and manage the ones installed. Every model runs on the server it was
+built for: Ollama for Ollama's library and GGUF files, the Hugging Face server
+for Transformers models."""
 import re
 import threading
 import time
@@ -8,6 +10,8 @@ import webbrowser
 from gi.repository import Adw, GLib, Gtk, Pango
 
 import catalog
+import hf
+import requirements
 from catalog import FIT_LABELS
 from hardware import human
 from ui import risk
@@ -28,7 +32,7 @@ FITS = [
     ("Runs here", ("gpu", "ok")),
     ("Fast only", ("gpu",)),
     ("Including slow", ("gpu", "ok", "slow")),
-    ("Everything", ("gpu", "ok", "slow", "big", "disk")),
+    ("Everything", ("gpu", "ok", "slow", "big", "disk", "server")),
 ]
 SORTS = [
     ("Most popular", lambda r: r["rank"]),
@@ -36,6 +40,11 @@ SORTS = [
     ("Largest first", lambda r: -(r["size"] or 0)),
 ]
 MAX_ROWS = 150  # rows shown at once; refine the search to see others
+HF_NOTE = ("Hugging Face hosts models from anyone, in two formats. GGUF models download through "
+           "Ollama and run there, next to your other models. Transformers models download to "
+           "Hugging Face's own cache (~/.cache/huggingface) and run on the Hugging Face server "
+           "(AI Stack, Services). Gated models need a Hugging Face sign-in, which the panel "
+           "doesn't do yet.")
 
 
 def _dropdown(options, callback):
@@ -72,6 +81,12 @@ class ModelsPage:
         self.loading = False
         self._filter_source = None
         self.show_foreign = False   # models made outside the US; off at every start
+        self.source = "ollama"      # Discover lists "ollama" (its library) or "hf" (Hugging Face)
+        self.hf_list = None         # hf.listing() rows
+        self.hf_extra = {}          # repo -> row, from searches on Hugging Face
+        self.hf_loading = False
+        self._hf_search_source = None
+        self.hf_installed = []      # hf.installed()
 
         self.stack = Adw.ViewStack()
         self.switcher = Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE)
@@ -98,6 +113,16 @@ class ModelsPage:
     def _build_discover(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                       margin_top=12, margin_bottom=24, margin_start=12, margin_end=12)
+
+        self.source_tg = Adw.ToggleGroup(halign=Gtk.Align.CENTER)
+        for name, text in (("ollama", "Ollama Library"), ("hf", "Hugging Face")):
+            self.source_tg.add(Adw.Toggle(name=name, label=text))
+        self.source_tg.set_active_name("ollama")
+        self.source_tg.connect("notify::active-name", lambda tg, _p: self._on_source(tg.get_active_name()))
+        box.append(self.source_tg)
+        self.source_note = label(HF_NOTE, ("dim-label", "caption"), wrap=True)
+        self.source_note.set_visible(False)
+        box.append(self.source_note)
 
         self.search = Gtk.SearchEntry(placeholder_text="Search models", hexpand=True)
         self.search.connect("search-changed", lambda *_: self.apply_filters())
@@ -126,19 +151,22 @@ class ModelsPage:
         box.append(self.summary)
 
         self.discover_stack = Gtk.Stack()
-        loading = Adw.StatusPage(title="Reading Ollama's library…", child=Adw.Spinner())
-        self.discover_stack.add_named(loading, "loading")
+        self.loading_page = Adw.StatusPage(title="Reading Ollama's library…", child=Adw.Spinner())
+        self.discover_stack.add_named(self.loading_page, "loading")
         self.error_page = Adw.StatusPage(icon_name="network-offline-symbolic",
                                          title="Couldn't read Ollama's library")
-        self.error_page.set_child(button("Try again", lambda: self.load(force=True),
-                                         ("pill", "suggested-action")))
+        self.error_page.set_child(button("Try again", lambda: (
+            self.load_hf(force=True) if self.source == "hf" else self.load(force=True)),
+            ("pill", "suggested-action")))
         self.discover_stack.add_named(self.error_page, "error")
         self.empty_page = Adw.StatusPage(icon_name="system-search-symbolic", title="No matching models",
                                          description="Try another search, or widen the filters.")
         self.discover_stack.add_named(self.empty_page, "empty")
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START)
         self.list.add_css_class("boxed-list")
-        self.list.connect("row-activated", lambda _l, row: self.open_details(row._data["model"]))
+        self.list.connect("row-activated", lambda _l, row: (
+            self.open_hf_details(row._data) if row._data.get("source") == "hf"
+            else self.open_details(row._data["model"])))
         self.discover_stack.add_named(self.list, "list")
         box.append(self.discover_stack)
 
@@ -173,9 +201,224 @@ class ModelsPage:
         run_async(work, done)
 
     def recompute(self):
-        if self.library and self.win.hw:
+        if not self.win.hw:
+            return
+        if self.source == "hf":
+            if self.hf_list is not None:
+                self.all_rows = self._hf_rows()
+                self.apply_filters()
+        elif self.library:
             self.all_rows = catalog.rows(self.library, self.win.hw)
             self.apply_filters()
+
+    # -------------------------------------------------------- hugging face ----
+
+    def _on_source(self, name):
+        self.source = name
+        hf_on = name == "hf"
+        self.source_note.set_visible(hf_on)
+        self.loading_page.set_title("Reading Hugging Face's models…" if hf_on else "Reading Ollama's library…")
+        self.error_page.set_title("Couldn't read Hugging Face's models" if hf_on
+                                  else "Couldn't read Ollama's library")
+        self.all_rows = []
+        clear(self.list)
+        if hf_on and self.hf_list is None:
+            self.load_hf()
+        elif not hf_on and self.library is None:
+            self.load()
+        else:
+            self.recompute()
+
+    def load_hf(self, force=False):
+        if self.hf_loading:
+            return
+        self.hf_loading = True
+        self.discover_stack.set_visible_child_name("loading")
+
+        def done(rows, err):
+            self.hf_loading = False
+            if err:
+                if self.source == "hf" and not self.hf_list:
+                    self.error_page.set_description(str(err))
+                    self.discover_stack.set_visible_child_name("error")
+                return
+            self.hf_list = rows
+            self.recompute()
+        run_async(lambda: hf.listing(force=force), done)
+
+    def _hf_search(self):
+        """Typing on the Hugging Face list also searches Hugging Face itself."""
+        self._hf_search_source = None
+        q = self.search.get_text().strip()
+        if self.source != "hf" or len(q) < 3:
+            return False
+
+        def done(rows, err):
+            if err or not rows:
+                return
+            known = {r["repo"] for r in self.hf_list or []}
+            new = {r["repo"]: r for r in rows if r["repo"] not in known}
+            if set(new) - set(self.hf_extra):
+                self.hf_extra.update(new)
+                self.recompute()
+        run_async(lambda: hf.listing(search=q), done)
+        return False
+
+    def _hf_rows(self):
+        hw = self.win.hw
+        server_ok, why_not = requirements.hf_server(hw)
+        raw = list(self.hf_list or []) + list(self.hf_extra.values())
+        out = []
+        for rank, r in enumerate(raw):
+            gguf = r["format"] == "gguf"
+            if not gguf and not server_ok:
+                level, why = "server", ("runs on the Hugging Face server, which can't run on this "
+                                        "computer: " + "; ".join(why_not))
+            else:
+                level, why = catalog.fit(r["size"], hw)
+                if not gguf:
+                    why += " (at full size, on the Hugging Face server)"
+            bits = ["GGUF, runs on Ollama" if gguf else "Transformers, runs on the Hugging Face server"]
+            if r["params"]:
+                bits.append(f"{r['params'] / 1e9:.1f}B parameters" if r["params"] >= 1e8
+                            else f"{r['params'] / 1e6:.0f}M parameters")
+            bits.append(f"{r['downloads']:,} downloads")
+            if r["license"]:
+                bits.append(f"license {r['license']}")
+            if r["gated"]:
+                bits.append("gated (needs a Hugging Face sign-in)")
+            out.append({"model": r["repo"].lower(), "tag": r["repo"], "label": "", "size": r["size"],
+                        "exact": False, "moe": False, "fit": level, "why": why, "rank": rank,
+                        "pulls": r["downloads"], "description": " · ".join(bits),
+                        "capabilities": r["capabilities"], "context": r["context"],
+                        "origin": r["origin"], "source": "hf", "format": r["format"],
+                        "gated": r["gated"], "repo": r["repo"], "params": r["params"],
+                        "license": r["license"], "downloads": r["downloads"], "likes": r["likes"]})
+        return out
+
+    def _hf_have(self, r):
+        """Is this Hugging Face model downloaded (in Ollama, or in Hugging Face's cache)?"""
+        if r["format"] == "gguf":
+            prefix = f"hf.co/{r['repo']}:".lower()
+            return any(n.lower().startswith(prefix) for n in self.installed)
+        return any(m["repo"] == r["repo"] and m["complete"] for m in self.hf_installed)
+
+    def _hf_button(self, r):
+        key = r["repo"]
+        if self._hf_have(r):
+            img = Gtk.Image(icon_name="emblem-ok-symbolic", tooltip_text="Installed",
+                            valign=Gtk.Align.CENTER)
+            img.add_css_class("success")
+            return img
+        if key in self.downloads or any(k.lower().startswith(f"hf.co/{key}:".lower()) for k in self.downloads):
+            return label("Downloading…", ("dim-label", "caption"))
+        btn = button("", lambda: self.download_hf(r), ("flat",), icon="folder-download-symbolic",
+                     tooltip=f"Download {key}")
+        if r["gated"]:
+            btn.set_sensitive(False)
+            btn.set_tooltip_text("Gated: its maker asks you to accept a license on huggingface.co "
+                                 "and sign in, which the panel doesn't do yet")
+        elif r["fit"] in ("big", "disk", "server"):
+            btn.set_sensitive(False)
+            btn.set_tooltip_text(r["why"][:1].upper() + r["why"][1:])
+        return btn
+
+    def download_hf(self, r, quant=None):
+        """GGUF: through Ollama, as hf.co/<repo>:<quant>. Transformers: into Hugging Face's cache."""
+        if r["format"] != "gguf":
+            self.download(r["repo"], origin=r["origin"], hf_repo=r["repo"])
+            return
+        if quant:
+            self.download(hf.ollama_name(r["repo"], quant), origin=r["origin"])
+            return
+
+        def done(res, err):
+            if err:
+                self.win.error(f"Couldn't read {r['repo']}'s files", str(err))
+                return
+            q = hf.default_quant(hf.gguf_quants(res[0]))
+            if not q:
+                self.win.error(f"Can't download {r['repo']}",
+                               "It has no single-file GGUF builds Ollama can pull.")
+                return
+            self.download(hf.ollama_name(r["repo"], q), origin=r["origin"])
+        run_async(lambda: hf.files(r["repo"]), done)
+
+    def open_hf_details(self, r):
+        repo = r["repo"]
+        dialog = Adw.Dialog(title=repo, content_width=640, content_height=640)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+        tv.set_content(page)
+        dialog.set_child(tv)
+
+        about = Adw.PreferencesGroup(title=repo, description=r["description"])
+        about.set_header_suffix(button("huggingface.co", lambda: webbrowser.open(f"{hf.HUB}/{repo}"),
+                                       ("flat",), icon="web-browser-symbolic"))
+        about.add(self._made_row(r["origin"]))
+        server_ok, why_not = requirements.hf_server(self.win.hw)
+        if r["format"] == "gguf":
+            runs = ("Ollama. GGUF files are built for llama.cpp, which Ollama runs: it downloads "
+                    "through Ollama and shows up with your other Ollama models.")
+        else:
+            runs = ("The Hugging Face server (Transformers). It downloads to Hugging Face's cache, "
+                    "~/.cache/huggingface." + ("" if server_ok else " " + requirements.sentence(why_not)))
+        about.add(Adw.ActionRow(title="Runs on", subtitle=runs, use_markup=False))
+        if r["gated"]:
+            about.add(Adw.ActionRow(title="Gated", use_markup=False,
+                                    subtitle="Its maker asks you to accept a license on huggingface.co "
+                                             "and sign in to download it, which the panel doesn't do yet."))
+        page.add(about)
+
+        builds = Adw.PreferencesGroup(title="Builds" if r["format"] == "gguf" else "Download",
+                                      description="Each quantization is a separate file; Q4_K_M is the "
+                                                  "usual balance of size and quality." if r["format"] == "gguf"
+                                      else "Config, tokenizer and safetensors weights; other formats are skipped.")
+        builds.set_header_suffix(Adw.Spinner())
+        page.add(builds)
+
+        def done(res, err):
+            builds.set_header_suffix(None)
+            if err:
+                group_add(builds, Adw.ActionRow(title="Couldn't read its files", subtitle=str(err)))
+                return
+            file_list = res[0]
+            if r["format"] == "gguf":
+                quants = hf.gguf_quants(file_list)
+                default = hf.default_quant(quants)
+                for q, size in sorted(quants.items(), key=lambda x: x[1]):
+                    level, why = catalog.fit(size, self.win.hw)
+                    row = Adw.ActionRow(title=q + (" (default)" if q == default else ""),
+                                        subtitle=f"{human(size)} · {why}", use_markup=False)
+                    row.add_suffix(_badge(level))
+                    if r["gated"]:
+                        row.add_suffix(self._hf_button(r))
+                    else:
+                        row.add_suffix(self._get_button(hf.ollama_name(repo, q), level))
+                    group_add(builds, row)
+                if not quants:
+                    group_add(builds, Adw.ActionRow(title="No single-file GGUF builds Ollama can pull"))
+            else:
+                want = hf.transformers_files(file_list)
+                total = sum(f["size"] for f in want)
+                row = Adw.ActionRow(title=f"{len(want)} files, {human(total)}", use_markup=False,
+                                    subtitle=r["why"][:1].upper() + r["why"][1:])
+                row.add_suffix(_badge(r["fit"]))
+                row.add_suffix(self._hf_button(r))
+                group_add(builds, row)
+        run_async(lambda: hf.files(repo), done)
+        dialog.present(self.win)
+
+    def _made_row(self, o):
+        made = Adw.ActionRow(title="Made by", subtitle=origins.describe(o) + (
+            "" if o["us"] else ". Made outside the United States, or by someone the panel can't "
+                               "place: downloading and using it is entirely at your own risk, and "
+                               "the author of AI Control Panel is not liable for it."), use_markup=False)
+        made.add_prefix(_flag(o))
+        if not o["us"]:
+            made.add_css_class("error")
+        return made
 
     def apply_filters(self):
         # Wait for typing to pause before rebuilding the list.
@@ -187,6 +430,8 @@ class ModelsPage:
         self._filter_source = None
         if not self.all_rows:
             return False
+        if self.source == "hf" and not self._hf_search_source:
+            self._hf_search_source = GLib.timeout_add(700, self._hf_search)
         q = self.search.get_text().strip().lower()
         kind = KINDS[self.kind_dd.get_selected()][1]
         fits = FITS[self.fit_dd.get_selected()][1]
@@ -201,13 +446,15 @@ class ModelsPage:
         for r in rows[:MAX_ROWS]:
             self.list.append(self._discover_row(r))
         estimated = sum(1 for r in rows[:MAX_ROWS] if not r["exact"])
-        text = f"{len(rows)} of {len(self.all_rows)} models and sizes match"
+        text = (f"{len(rows)} of {len(self.all_rows)} " +
+                ("Hugging Face models match" if self.source == "hf" else "models and sizes match"))
         if not self.show_foreign:
             text += ", showing only models made in the United States"
         if len(rows) > MAX_ROWS:
             text += f"; showing the first {MAX_ROWS}"
         if estimated:
-            text += ". Sizes marked ≈ are estimates until you open the model"
+            text += (". Sizes marked ≈ are estimates from the parameter count" if self.source == "hf"
+                     else ". Sizes marked ≈ are estimates until you open the model")
         text += (f". Badges include the memory for a {catalog.ktokens(catalog.rated_context(self.win.hw))} "
                  "context, what coding tools need")
         self.summary.set_label(text + ".")
@@ -227,7 +474,7 @@ class ModelsPage:
         size.set_xalign(1)
         row.add_suffix(size)
         row.add_suffix(_badge(r["fit"]))
-        row.add_suffix(self._get_button(r["tag"], r["fit"]))
+        row.add_suffix(self._hf_button(r) if r.get("source") == "hf" else self._get_button(r["tag"], r["fit"]))
         row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         return row
 
@@ -268,15 +515,7 @@ class ModelsPage:
         if m["updated"]:
             facts.append(f"updated {m['updated']}")
         about.add(Adw.ActionRow(title="About", subtitle=" · ".join(facts), use_markup=False))
-        o = origins.origin(model_name)
-        made = Adw.ActionRow(title="Made by", subtitle=origins.describe(o) + (
-            "" if o["us"] else ". Made outside the United States: downloading and using it is "
-                               "entirely at your own risk, and the author of AI Control Panel is "
-                               "not liable for it."), use_markup=False)
-        made.add_prefix(_flag(o))
-        if not o["us"]:
-            made.add_css_class("error")
-        about.add(made)
+        about.add(self._made_row(origins.origin(model_name)))
         page.add(about)
 
         main = Adw.PreferencesGroup(title="Sizes",
@@ -333,10 +572,16 @@ class ModelsPage:
         self.dl_group.set_visible(False)
         page.add(self.dl_group)
 
-        self.inst_group = Adw.PreferencesGroup(title="Installed models")
+        self.inst_group = Adw.PreferencesGroup(title="On Ollama")
         self.inst_group.set_header_suffix(button("", self.refresh_installed, ("flat",),
                                                  icon="view-refresh-symbolic", tooltip="Refresh"))
         page.add(self.inst_group)
+        self.hf_group = Adw.PreferencesGroup(
+            title="On the Hugging Face Server",
+            description="Transformers models from Hugging Face, in its cache (~/.cache/huggingface). "
+                        "They run on the Hugging Face server, never on Ollama.")
+        self.hf_group.set_visible(False)
+        page.add(self.hf_group)
 
         self.inst_empty = Adw.StatusPage(icon_name="folder-download-symbolic", title="No models yet",
                                          description="Find one that runs well here in Discover.")
@@ -374,7 +619,7 @@ class ModelsPage:
         elif getattr(self, "_local_state", None) == "missing":
             self.win.show_page("stack")
         else:
-            self.win.exec_backend(["ollama-start"], "Starting Ollama")
+            self.win.start_server("ollama")
 
     def refresh_installed(self):
         def done(models, err):
@@ -390,12 +635,43 @@ class ModelsPage:
                 total = sum(m["size"] for m in models)
                 self.inst_group.set_description(
                     f"{len(models)} model{'s' if len(models) != 1 else ''}, {human(total)}" + (f" · {human(free)} free" if free else "")
-                    + ". Chat with them in Open WebUI, or with ollama run in a terminal.")
-                self.inst_empty.set_visible(not models)
+                    + ". From Ollama's library, and GGUF models from Hugging Face. Chat with them in "
+                      "Open WebUI, or with ollama run in a terminal.")
+                self.inst_empty.set_visible(not models and not self.hf_installed)
                 for m in sorted(models, key=lambda x: x["name"]):
                     group_add(self.inst_group, self._installed_row(m))
             self._apply_filters()  # update the installed ticks in Discover
         run_async(catalog.installed, done)
+
+        def hf_done(models, err):
+            clear(self.hf_group)
+            self.hf_installed = models or []
+            self.hf_group.set_visible(bool(self.hf_installed))
+            server_ok = requirements.hf_server(self.win.hw)[0] if self.win.hw else True
+            for m in self.hf_installed:
+                bits = [human(m["size"]), "from Hugging Face (Transformers)",
+                        "runs on the Hugging Face server" + ("" if server_ok else
+                                                             ", which can't run on this computer")]
+                if not m["complete"]:
+                    bits.append("incomplete: download it again to resume")
+                row = Adw.ActionRow(title=m["repo"], subtitle=" · ".join(bits), use_markup=False)
+                row.add_prefix(_flag(origins.origin("hf.co/" + m["repo"])))
+                row.add_suffix(button("", lambda m=m: self.delete_hf(m["repo"], m["size"]), ("flat",),
+                                      icon="user-trash-symbolic", tooltip="Delete"))
+                group_add(self.hf_group, row)
+            if self.hf_installed:
+                self.inst_empty.set_visible(False)
+            self._apply_filters()
+        run_async(hf.installed, hf_done)
+
+    def delete_hf(self, repo, size):
+        def go():
+            run_async(lambda: hf.delete(repo),
+                      lambda _r, err: (self.win.toast(f"Couldn't delete {repo}: {err}") if err
+                                       else self.win.toast(f"Deleted {repo}"),
+                                       self.refresh_installed()))
+        self.win.confirm(f"Delete {repo}?", f"Frees {human(size)} in Hugging Face's cache. You can "
+                         "download it again later.", "Delete", go, destructive=True)
 
     def _installed_row(self, m):
         bits = [human(m["size"])]
@@ -412,6 +688,8 @@ class ModelsPage:
                                         if m["loaded_ctx"] else "") + ", "
                         + ("all on GPU" if share > 0.99 else
                            f"{share:.0%} on GPU" if share > 0 else "on CPU"))
+        bits.insert(1, "from Hugging Face (GGUF)" if m["name"].lower().startswith("hf.co/")
+                    else "from Ollama's library")
         row = Adw.ActionRow(title=m["name"], subtitle=" · ".join(bits), use_markup=False)
         row.add_prefix(_flag(origins.origin(m["name"])))
         if self.win.hw:
@@ -446,24 +724,35 @@ class ModelsPage:
             cb._quiet = True
             cb.set_active(False)
             cb._quiet = False
+            self.win.pages["overrides"].sync_foreign()
         risk.confirm_show(self.win, lambda: self._set_foreign(True), cancel)
 
     def _set_foreign(self, on):
         self.show_foreign = on
         self.foreign_warning.set_visible(on)
+        self.win.pages["overrides"].sync_foreign()
         self.apply_filters()
 
-    def download(self, tag, accepted=False):
+    def download(self, tag, accepted=False, origin=None, hf_repo=None):
+        """Download tag through Ollama, or (hf_repo) a Transformers model from
+        Hugging Face into its cache. A model made outside the US, or whose maker
+        the panel can't place, asks you to accept the risk first."""
         if tag in self.downloads:
             return
-        if not accepted and not origins.origin(tag)["us"]:
-            risk.confirm_download(self.win, tag, lambda: self.download(tag, accepted=True))
+        o = origin or origins.origin(tag)
+        if not accepted and not o["us"]:
+            risk.confirm_download(self.win, tag, lambda: self.download(tag, True, origin, hf_repo),
+                                  origin=o)
             return
-        if not catalog.running():
+        if hf_repo:
+            pull = lambda progress, cancel: hf.download(hf_repo, progress, cancel)
+        elif not catalog.running():
             self.win.toast(f"Ollama on {self.server} isn't answering" if self.server else
                            "Start Ollama first (Services, or the banner above)")
             self.banner.set_revealed(True)
             return
+        else:
+            pull = lambda progress, cancel: catalog.pull(tag, progress, cancel)
         cancel = threading.Event()
         row = Adw.ActionRow(title=tag, subtitle="Starting…", use_markup=False)
         bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, hexpand=True)
@@ -506,7 +795,7 @@ class ModelsPage:
                 self.win.toast(f"Stopped downloading {tag}. Downloading again resumes it.")
             self.refresh_installed()
 
-        run_async(lambda: catalog.pull(tag, progress, cancel), finished)
+        run_async(lambda: pull(progress, cancel), finished)
 
     # ---------------------------------------------------------------- page ----
 
