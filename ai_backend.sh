@@ -59,6 +59,16 @@ webui_recreate() {
   if [ "$was_running" = true ]; then docker start open-webui >/dev/null; fi
 }
 
+# Check or fix Open WebUI's saved Ollama connections (see packaging/webui_ollama.py).
+# Prints JSON. Needs the container running.
+webui_ollama() {
+  if ! docker ps --format '{{.Names}}' | grep -q '^open-webui$'; then
+    echo '{"error": "not running"}'
+    return
+  fi
+  docker exec -i open-webui python3 - "$1" < "$SCRIPT_DIR/packaging/webui_ollama.py"
+}
+
 setup_claude_repo() {
   # Anthropic's apt repo. Once claude-desktop is installed its own package
   # takes over these files (and adds itself to unattended-upgrades).
@@ -242,12 +252,27 @@ case "$ACTION" in
     fi
     ;;
   webui-start)
+    MIGRATED=false
     if webui_needs_migration; then
       webui_recreate "$(webui_net_mode)"
+      MIGRATED=true
     elif ! docker ps -a --format '{{.Names}}' | grep -q '^open-webui$'; then
       webui_recreate local
     fi
     docker start open-webui >/dev/null
+    # A container from before host networking saved Ollama's old address in
+    # Open WebUI's settings; point it at the laptop's Ollama.
+    if [ "$MIGRATED" = true ] && webui_ollama fix | grep -q '"changed": true'; then
+      docker restart open-webui >/dev/null
+    fi
+    ;;
+  webui-ollama-check)
+    webui_ollama check
+    ;;
+  webui-ollama-fix)
+    OUT=$(webui_ollama fix)
+    echo "$OUT"
+    if echo "$OUT" | grep -q '"changed": true'; then docker restart open-webui >/dev/null; fi
     ;;
   webui-stop)
     docker stop open-webui

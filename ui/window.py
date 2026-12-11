@@ -1,6 +1,8 @@
 """Main window: a sidebar of pages, a header with progress, and the shared
 plumbing (backend actions, version checks, dialogs, toasts)."""
+import json
 import subprocess
+import time
 
 from gi.repository import Adw, GLib, Gtk
 
@@ -13,6 +15,7 @@ from ui.services import ServicesPage
 from ui.software import GROUPS, SoftwarePage
 
 STATUS_EVERY = 4            # seconds between service status reads
+CONN_EVERY = 30             # seconds between Open WebUI -> Ollama connection checks
 VERSIONS_EVERY = 6 * 3600   # seconds between version checks (apt lists refresh daily anyway)
 
 
@@ -24,6 +27,10 @@ class Window(Adw.ApplicationWindow):
         self.hw = None
         self.webui_state = "unknown"
         self.checking = False
+        self.conn = None             # last Open WebUI -> Ollama check
+        self.conn_at = 0.0
+        self.conn_key = None         # service states the check was made under
+        self.conn_checking = False
 
         self.pages = {
             "machine": MachinePage(self),
@@ -166,6 +173,7 @@ class Window(Adw.ApplicationWindow):
             if err or res.returncode != 0:
                 msg = str(err) if err else (res.stderr or res.stdout or "Unknown error").strip()
                 self.error(f"{text or 'Action'} failed", msg)
+            self.conn_at = 0.0          # re-check the Open WebUI -> Ollama connection
             self.update_status()
             # Give Open WebUI a moment to come up before reading its version.
             GLib.timeout_add_seconds(3, lambda: (self.check_versions(), False)[1])
@@ -192,8 +200,37 @@ class Window(Adw.ApplicationWindow):
                 return
             self.webui_state = s["webui"] if s["docker"] == "active" else "unknown"
             self.pages["services"].show_state(s)
+            self._check_connection(s)
             models = self.pages["models"]
             models.banner.set_revealed(s["ollama"] != "active")
+        run_async(read, done)
+
+    def _check_connection(self, s):
+        """Check that Open WebUI reaches Ollama: on a state change, then every CONN_EVERY s."""
+        services = self.pages["services"]
+        key = (s["docker"], s["ollama"], s["webui"])
+        if key != self.conn_key:
+            self.conn, self.conn_key = None, key
+        services.show_connection(s, self.conn)
+        if s["docker"] != "active" or s["webui"] != "running" or s["ollama"] != "active":
+            return
+        if self.conn_checking or (self.conn is not None and time.time() - self.conn_at < CONN_EVERY):
+            return
+        self.conn_checking = True
+
+        def read():
+            res = subprocess.run(["sudo", "-n", BACKEND, "webui-ollama-check"], capture_output=True,
+                                 text=True, timeout=30)
+            try:
+                return json.loads(res.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                return {"error": (res.stderr or res.stdout or "no answer").strip()[-300:]}
+
+        def done(c, err):
+            self.conn_checking = False
+            self.conn, self.conn_at = (c if not err else {"error": str(err)}), time.time()
+            if self.conn_key == key:
+                services.show_connection(s, self.conn)
         run_async(read, done)
 
     def _status_tick(self):

@@ -38,6 +38,8 @@ Everything is installed the way Ubuntu would install it, so updates take as litt
 ### Services
 Start or stop Docker Engine, Ollama and Open WebUI, and switch Ollama (`:11434`) and Open WebUI (`:3000`) between Local Only (`127.0.0.1`) and Full Network (`0.0.0.0`). Docker volumes are kept. Status updates live.
 
+Open WebUI runs in Docker on the laptop's own network, so it reaches Ollama at `http://127.0.0.1:11434` even while Ollama is Local Only. Under its status, **Connected to Ollama** shows whether Open WebUI can actually reach Ollama and how many models it sees, checked every 30 seconds while both run. Open WebUI saves its Ollama addresses in its own settings, and those win over the container's, so an old address can stay behind. When none of the saved addresses answers, or one of them is dead, **Fix** points Open WebUI at the laptop's Ollama, removes the addresses that don't answer (other Ollama servers that work are kept) and restarts Open WebUI; chats and settings are kept. Containers from earlier versions of the panel are moved to the laptop's network, and fixed the same way, the next time Open WebUI starts.
+
 ### Spending
 Your AWS, Google Cloud and Claude costs together, for as many accounts of each as you add:
 - **This month:** spent so far, projected for the month, and an estimate for next month, in US dollars before tax.
@@ -113,6 +115,7 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 - `packaging/claude-desktop-archive-keyring.asc`: public signing key for Anthropic's Claude Desktop apt repo.
 - `packaging/aws-cli-public-key.asc`: AWS's public key for checking the AWS CLI installer (fingerprint `FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C`).
 - `packaging/google-cloud-archive-keyring.asc`: public signing key for Google's Cloud CLI apt repo (fingerprint `35BA A0B3 3E9E B396 F59C A838 C0BA 5CE6 DC63 15A3`).
+- `packaging/webui_ollama.py`: checks and fixes Open WebUI's saved Ollama connections; `ai_backend.sh` runs it inside the Open WebUI container.
 - `packaging/install-desktop.sh`: adds the app-menu launcher for the current user.
 
 ## Setup (fresh Ubuntu install)
