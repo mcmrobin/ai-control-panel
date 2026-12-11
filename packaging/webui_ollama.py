@@ -1,10 +1,10 @@
 """Runs inside the open-webui container (piped in by ai_backend.sh as root).
 
-check: print Open WebUI's Ollama connections and whether each answers.
-fix:   make Open WebUI's Ollama connections include the laptop's Ollama
-       (http://127.0.0.1:11434; the container uses the host's network), turned
-       on, and drop saved addresses that don't answer. Restart Open WebUI
-       afterwards so it reloads its settings.
+check:      print Open WebUI's Ollama connections and whether each answers.
+fix [URL]:  make Open WebUI use the Ollama at URL (default: this laptop's,
+            http://127.0.0.1:11434; the container uses the host's network) first
+            and turned on, and drop saved addresses that don't answer. Restart
+            Open WebUI afterwards so it reloads its settings.
 
 Open WebUI keeps admin settings in the `config` table of its database
 (/app/backend/data/webui.db). Saved settings win over the container's
@@ -96,24 +96,27 @@ def check():
     print(json.dumps(out))
 
 
-def fix():
+def fix(target=LOCAL):
     st = Store()
     urls = st.get("base_urls")
     enabled = st.get("enable")
     if urls is None:
         # Nothing saved: the container's OLLAMA_BASE_URL (the laptop's Ollama) applies.
-        changed = enabled is False
+        changed = enabled is False or not same(target, ENV_URL or LOCAL)
         if changed:
             st.set("enable", True)
+            if not same(target, ENV_URL or LOCAL):
+                st.set("base_urls", [target])
+                st.set("api_configs", {})
             st.save()
         print(json.dumps({"changed": changed, "before": None, "after": None}))
         return
     cfgs = st.get("api_configs") or {}
-    local_i = next((i for i, u in enumerate(urls) if same(u, LOCAL)), None)
+    local_i = next((i for i, u in enumerate(urls) if same(u, target)), None)
     local_cfg = dict(cfgs.get(str(local_i)) or {}) if local_i is not None else {}
     if local_cfg.get("enable") is False:
         local_cfg["enable"] = True
-    keep = [(LOCAL, local_cfg)]
+    keep = [(target, local_cfg)]
     for i, u in enumerate(urls):
         if i != local_i and models(u) is not None:     # other Ollama servers that work stay
             keep.append((u, cfgs.get(str(i)) or {}))
@@ -129,4 +132,8 @@ def fix():
 
 
 if __name__ == "__main__":
-    {"check": check, "fix": fix}[sys.argv[1] if len(sys.argv) > 1 else "check"]()
+    action = sys.argv[1] if len(sys.argv) > 1 else "check"
+    if action == "fix":
+        fix(sys.argv[2] if len(sys.argv) > 2 else LOCAL)
+    else:
+        check()

@@ -17,7 +17,7 @@ From one window you can:
 
 ## What's in the panel
 
-A sidebar with **This Machine**, **Services**, **Models** and **Spending**, then the software pages (**AI Stack**, **Apps**, **Dev Tools**). The software pages share one layout: installed version, latest version, whether it updates automatically, and an **Install** or **Update** button. The window resizes, and in a narrow window the sidebar folds away.
+A sidebar with **This Machine**, **Services**, **Models**, **Coding Tools** and **Spending**, then the software pages (**AI Stack**, **Apps**, **Dev Tools**). The software pages share one layout: installed version, latest version, whether it updates automatically, and an **Install** or **Update** button. The window resizes, and in a narrow window the sidebar folds away.
 
 ### This Machine
 Processor, memory, graphics, free space where Ollama keeps models, and the laptop's network address. It's read every time the panel starts, so the same panel on another laptop describes that laptop.
@@ -36,9 +36,21 @@ Ollama has no public catalog API, so the library is read from ollama.com's pages
 Everything is installed the way Ubuntu would install it, so updates take as little effort as possible. Anything from an apt repo also shows up in Ubuntu's own Software Updater.
 
 ### Services
-Start or stop Docker Engine, Ollama and Open WebUI, and switch Ollama (`:11434`) and Open WebUI (`:3000`) between Local Only (`127.0.0.1`) and Full Network (`0.0.0.0`). Docker volumes are kept. Status updates live.
+**Model Server** picks the Ollama everything uses (Open WebUI, the Models page and Coding Tools): the one on this computer, or one on another computer. **Another computer** searches this computer's network (up to 1,024 addresses, about 10 seconds) for computers sharing Ollama on port 11434, or takes an address you type. Ollama has no sign-in of its own, so a shared one is open to anyone on that network. The chosen server is checked every 20 seconds; the Models page lists and downloads models on it (its fit ratings stay those of this computer).
 
-Open WebUI runs in Docker on the laptop's own network, so it reaches Ollama at `http://127.0.0.1:11434` even while Ollama is Local Only. Under its status, **Connected to Ollama** shows whether Open WebUI can actually reach Ollama and how many models it sees, checked every 30 seconds while both run. Open WebUI saves its Ollama addresses in its own settings, and those win over the container's, so an old address can stay behind. When none of the saved addresses answers, or one of them is dead, **Fix** points Open WebUI at the laptop's Ollama, removes the addresses that don't answer (other Ollama servers that work are kept) and restarts Open WebUI; chats and settings are kept. Containers from earlier versions of the panel are moved to the laptop's network, and fixed the same way, the next time Open WebUI starts.
+Start or stop Ollama, Docker Engine and Open WebUI on this computer. **Who can connect** switches Ollama (`:11434`) and Open WebUI (`:3000`) between **This computer** (`127.0.0.1`) and **Your network** (`0.0.0.0`), and shows the address other computers use, with a copy button. Docker volumes are kept. Status updates live.
+
+**Open WebUI** can also be one on another computer: the panel finds it the same way (ports 3000 and 8080), signs in with your account there (or an API key) and keeps only the sign-in it gets back, in the GNOME keyring, never the password. **Open** then opens that one. Switching back to this computer forgets the sign-in.
+
+For Open WebUI on this computer, **Connection to Ollama** shows which Ollama servers it reaches and how many models each has, checked every 30 seconds while it runs. Open WebUI runs in Docker on the host's network, so it reaches this computer's Ollama at `http://127.0.0.1:11434` even when Ollama is private. It saves its Ollama addresses in its own settings, and those win over the container's, so an old address can stay behind. When none answers, one is dead, or it doesn't use the model server picked above, **Fix** (or **Use desk-pc**) points it at the picked server, removes the addresses that don't answer (other Ollama servers that work are kept) and restarts Open WebUI; chats and settings are kept. Containers from earlier versions of the panel are moved to the host's network, and fixed the same way, the next time Open WebUI starts.
+
+### Coding Tools
+Pick, per tool, **Claude** (your subscription: counts toward your plan's usage limits, nothing extra to pay) or **Local model** (from the model server: free and private, but far less capable, and slow without a strong GPU).
+
+- **Claude Code** (the `claude` command, its VS Code extension and Claude Desktop's Code tab, which all read `~/.claude/settings.json`): local mode adds the settings Ollama documents for its Anthropic-compatible API (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN=ollama`, an empty `ANTHROPIC_API_KEY`) and the chosen model for every model slot. Switching back removes exactly those and restores any values you had before. Applies to sessions started afterwards.
+- **Claude Desktop**: local mode writes Anthropic's documented third-party inference settings to `/etc/claude-desktop/managed-settings.json` (gateway: the model server, with its models); switching back deletes the file. It applies to every account on the computer, runs without your Claude account (so your claude.ai chats aren't shown), and needs Claude Desktop quit and reopened.
+- **VS Code**: Claude Code's extension follows the Claude Code switch. **Install** adds Ollama's extension (`Ollama.ollama`), which puts Ollama models in the chat's model picker; GitHub Copilot Chat can use them too (model picker › Manage Models › Ollama), which also works with a model server on another computer.
+- **Context Length** (Ollama on this computer): sets `OLLAMA_CONTEXT_LENGTH` for every model. Coding tools need 64k tokens or more; more uses more memory. Changing it restarts Ollama.
 
 ### Spending
 Your AWS, Google Cloud and Claude costs together, for as many accounts of each as you add:
@@ -105,7 +117,9 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 
 ## Project Structure
 - `app.py`: starts the GTK 4 / libadwaita app. Launching it again brings the open window to the front.
-- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `finance.py`, `software.py`).
+- `ui/`: the window and its pages (`machine.py`, `services.py`, `models.py`, `coding.py`, `finance.py`, `software.py`), and `remote.py`, the dialogs for finding servers on the network and signing in to Open WebUI.
+- `servers.py`: which Ollama and Open WebUI the panel uses, network discovery, and Open WebUI sign-in. Run it on its own to search the network and print what it finds.
+- `coding.py`: reads and switches where Claude Code, Claude Desktop and VS Code get their model.
 - `hardware.py`: reads the processor, memory, graphics cards, the GPUs Ollama uses, and free disk. Run it on its own to print them.
 - `catalog.py`: reads Ollama's library, rates each model for this machine, and downloads and deletes models through Ollama's API. Run it on its own to print the top of the list.
 - `finance.py`: reads AWS costs, forecasts, budgets and billing alarms through the AWS CLI, Google Cloud costs and budgets through `bq` and `gcloud`, and Claude plan and API costs. Changes nothing in your accounts. Run it on its own to print what it reads.

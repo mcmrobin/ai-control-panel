@@ -21,6 +21,7 @@ import hardware
 
 GB = 1e9
 USER_AGENT = "ai-control-panel"
+# servers.apply() points this at the server chosen on the Services page.
 OLLAMA_API = "http://127.0.0.1:11434"
 LIBRARY_URL = "https://ollama.com/library"
 CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
@@ -265,7 +266,7 @@ def rows(models, hw):
     return out
 
 
-# --------------------------------------------------- local Ollama API ----
+# --------------------------------------------------------- Ollama API ----
 
 def _api(path, body=None, method=None, timeout=10):
     data = json.dumps(body).encode() if body is not None else None

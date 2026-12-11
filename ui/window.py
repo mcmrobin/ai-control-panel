@@ -7,6 +7,8 @@ import time
 from gi.repository import Adw, GLib, Gtk
 
 import versions
+import servers
+from ui.coding import CodingPage
 from ui.finance import FinancePage
 from ui.common import APP_TITLE, BACKEND, USER_ACTIONS, label, run_async
 from ui.machine import MachinePage
@@ -16,6 +18,7 @@ from ui.software import GROUPS, SoftwarePage
 
 STATUS_EVERY = 4            # seconds between service status reads
 CONN_EVERY = 30             # seconds between Open WebUI -> Ollama connection checks
+REMOTE_EVERY = 20           # seconds between checks of servers on other computers
 VERSIONS_EVERY = 6 * 3600   # seconds between version checks (apt lists refresh daily anyway)
 
 
@@ -31,11 +34,14 @@ class Window(Adw.ApplicationWindow):
         self.conn_at = 0.0
         self.conn_key = None         # service states the check was made under
         self.conn_checking = False
+        self.remote_at = 0.0
+        self.remote_checking = False
 
         self.pages = {
             "machine": MachinePage(self),
             "services": ServicesPage(self),
             "models": ModelsPage(self),
+            "coding": CodingPage(self),
             "finance": FinancePage(self),
         }
         for key, title, icon, items, note in GROUPS:
@@ -63,7 +69,7 @@ class Window(Adw.ApplicationWindow):
         self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.nav.add_css_class("navigation-sidebar")
         self.nav_keys = []
-        sections = [(None, ["machine", "services", "models", "finance"]),
+        sections = [(None, ["machine", "services", "models", "coding", "finance"]),
                     ("Software", [g[0] for g in GROUPS])]
         for heading, keys in sections:
             for i, key in enumerate(keys):
@@ -140,14 +146,15 @@ class Window(Adw.ApplicationWindow):
         d.add_response("ok", "OK")
         d.present(self)
 
-    def confirm(self, heading, body, action, callback, destructive=False):
+    def confirm(self, heading, body, action, callback, destructive=False, cancel=None):
         d = Adw.AlertDialog(heading=heading, body=body)
         d.add_response("cancel", "Cancel")
         d.add_response("go", action)
         d.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE if destructive
                                   else Adw.ResponseAppearance.SUGGESTED)
         d.set_default_response("go")
-        d.connect("response", lambda _d, r: callback() if r == "go" else None)
+        d.set_close_response("cancel")
+        d.connect("response", lambda _d, r: callback() if r == "go" else (cancel and cancel()))
         d.present(self)
 
     def _on_close(self, _w):
@@ -160,10 +167,12 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------- backend ----
 
-    def exec_backend(self, args, text=None, user=False):
-        """Run an ai_backend.sh action (sudo) or a user_actions.sh action."""
+    def exec_backend(self, args, text=None, user=False, then=None):
+        """Run an ai_backend.sh action (sudo) or a user_actions.sh action;
+        then() runs afterwards, whether it worked or not."""
         if self.busy:
             self.toast("Wait for the current action to finish")
+            then and then()
             return
         self._set_busy(True, text or "Working")
         cmd = [USER_ACTIONS] if user else ["sudo", "-n", BACKEND]
@@ -175,6 +184,7 @@ class Window(Adw.ApplicationWindow):
                 self.error(f"{text or 'Action'} failed", msg)
             self.conn_at = 0.0          # re-check the Open WebUI -> Ollama connection
             self.update_status()
+            then and then()
             # Give Open WebUI a moment to come up before reading its version.
             GLib.timeout_add_seconds(3, lambda: (self.check_versions(), False)[1])
         run_async(lambda: subprocess.run(cmd + args, capture_output=True, text=True), done)
@@ -201,8 +211,41 @@ class Window(Adw.ApplicationWindow):
             self.webui_state = s["webui"] if s["docker"] == "active" else "unknown"
             self.pages["services"].show_state(s)
             self._check_connection(s)
-            models = self.pages["models"]
-            models.banner.set_revealed(s["ollama"] != "active")
+            if not servers.load().get("ollama"):
+                self.pages["models"].show_server(None, s["ollama"] == "active", s["ollama"])
+        run_async(read, done)
+        self._check_remote()
+
+    def sources_changed(self):
+        """The model server or Open WebUI moved (Services): re-check and refresh what uses them."""
+        self.conn, self.conn_key, self.remote_at = None, None, 0.0
+        self.update_status()
+        self.pages["models"].refresh_installed()
+        self.pages["coding"].refresh()
+
+    def _check_remote(self):
+        """Every REMOTE_EVERY s: is the remote Ollama answering, is the remote Open WebUI signed in."""
+        cfg = servers.load()
+        o, w = cfg.get("ollama"), cfg.get("webui")
+        if not (o or w) or self.remote_checking or time.time() - self.remote_at < REMOTE_EVERY:
+            return
+        self.remote_checking = True
+
+        def read():
+            return ((servers.probe_ollama(o["url"]) or {}) if o else None,
+                    servers.webui_check(w) if w else None)
+
+        def done(res, err):
+            self.remote_checking, self.remote_at = False, time.time()
+            if err:
+                return
+            oi, wi = res
+            services = self.pages["services"]
+            if o and servers.load().get("ollama") == o:
+                services.show_remote("ollama", oi)
+                self.pages["models"].show_server(servers.label(o), bool(oi.get("version")), None)
+            if w and servers.load().get("webui") == w:
+                services.show_remote("webui", wi)
         run_async(read, done)
 
     def _check_connection(self, s):
@@ -212,7 +255,8 @@ class Window(Adw.ApplicationWindow):
         if key != self.conn_key:
             self.conn, self.conn_key = None, key
         services.show_connection(s, self.conn)
-        if s["docker"] != "active" or s["webui"] != "running" or s["ollama"] != "active":
+        local = not servers.load().get("ollama")
+        if s["docker"] != "active" or s["webui"] != "running" or (local and s["ollama"] != "active"):
             return
         if self.conn_checking or (self.conn is not None and time.time() - self.conn_at < CONN_EVERY):
             return

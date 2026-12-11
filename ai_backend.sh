@@ -66,8 +66,35 @@ webui_ollama() {
     echo '{"error": "not running"}'
     return
   fi
-  docker exec -i open-webui python3 - "$1" < "$SCRIPT_DIR/packaging/webui_ollama.py"
+  docker exec -i open-webui python3 - "$@" < "$SCRIPT_DIR/packaging/webui_ollama.py"
 }
+
+# An http(s) address with a host and port, nothing else (it reaches root-run code).
+valid_url() {
+  [[ "$1" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]
+}
+
+# Ollama's systemd override: who can reach it (OLLAMA_HOST) and the context
+# length its models get (OLLAMA_CONTEXT_LENGTH; empty = Ollama's default).
+OLLAMA_OVERRIDE=/etc/systemd/system/ollama.service.d/override.conf
+ollama_setting() {   # ollama_setting NAME -> current value or empty
+  grep -oP "(?<=Environment=\"$1=)[^\"]*" "$OLLAMA_OVERRIDE" 2>/dev/null || true
+}
+write_ollama_override() {   # write_ollama_override HOST CONTEXT
+  mkdir -p "$(dirname "$OLLAMA_OVERRIDE")"
+  {
+    echo "[Service]"
+    echo "Environment=\"OLLAMA_HOST=$1\""
+    [ -n "$2" ] && echo "Environment=\"OLLAMA_CONTEXT_LENGTH=$2\""
+  } > "$OLLAMA_OVERRIDE"
+  systemctl daemon-reload
+  if systemctl is-active --quiet ollama; then systemctl restart ollama; fi
+}
+
+# Claude Desktop's third-party model server (managed settings, documented at
+# claude.com/docs/third-party/claude-desktop). Root-owned and not writable by
+# others, or Claude Desktop ignores it.
+CLAUDE_DESKTOP_MANAGED=/etc/claude-desktop/managed-settings.json
 
 setup_claude_repo() {
   # Anthropic's apt repo. Once claude-desktop is installed its own package
@@ -208,8 +235,13 @@ EOF
 
 case "$ACTION" in
   status)
-    D_STATE=$(systemctl is-active docker 2>/dev/null || echo "inactive")
-    O_STATE=$(systemctl is-active ollama 2>/dev/null || echo "inactive")
+    # active, inactive, failed…, or missing when the service isn't installed.
+    unit_state() {
+      if ! systemctl cat "$1" >/dev/null 2>&1; then echo missing; return; fi
+      systemctl is-active "$1" 2>/dev/null || true
+    }
+    D_STATE=$(unit_state docker)
+    O_STATE=$(unit_state ollama)
     O_NET="local"
     if [ -f /etc/systemd/system/ollama.service.d/override.conf ] && grep -q "0.0.0.0" /etc/systemd/system/ollama.service.d/override.conf; then
       O_NET="network"
@@ -239,17 +271,51 @@ case "$ACTION" in
     systemctl stop ollama
     ;;
   ollama-net)
-    mkdir -p /etc/systemd/system/ollama.service.d
-    if [ "$MODE" = "network" ]; then
-      HOST_VAL="0.0.0.0:11434"
-    else
-      HOST_VAL="127.0.0.1:11434"
+    if [ "$MODE" = "network" ]; then HOST_VAL="0.0.0.0:11434"; else HOST_VAL="127.0.0.1:11434"; fi
+    write_ollama_override "$HOST_VAL" "$(ollama_setting OLLAMA_CONTEXT_LENGTH)"
+    ;;
+  ollama-context)
+    # Context length for every model Ollama runs: default, or 8k to 128k tokens.
+    case "$MODE" in
+      default) CTX="" ;;
+      8192|16384|32768|65536|131072) CTX="$MODE" ;;
+      *) echo "Context length not allowed: $MODE" >&2; exit 1 ;;
+    esac
+    HOST_VAL="$(ollama_setting OLLAMA_HOST)"
+    write_ollama_override "${HOST_VAL:-127.0.0.1:11434}" "$CTX"
+    ;;
+  ollama-context-get)
+    ollama_setting OLLAMA_CONTEXT_LENGTH
+    ;;
+  claude-desktop-gateway)
+    # claude-desktop-gateway on URL MODEL...   |   claude-desktop-gateway off
+    if [ "$MODE" = "off" ]; then
+      rm -f "$CLAUDE_DESKTOP_MANAGED"
+      rmdir --ignore-fail-on-non-empty "$(dirname "$CLAUDE_DESKTOP_MANAGED")" 2>/dev/null || true
+      exit 0
     fi
-    printf "[Service]\nEnvironment=\"OLLAMA_HOST=%s\"\n" "$HOST_VAL" > /etc/systemd/system/ollama.service.d/override.conf
-    systemctl daemon-reload
-    if systemctl is-active --quiet ollama; then
-      systemctl restart ollama
-    fi
+    [ "$MODE" = "on" ] || { echo "Use on or off" >&2; exit 1; }
+    URL="${3:-}"
+    valid_url "$URL" || { echo "Not a server address: $URL" >&2; exit 1; }
+    shift 3
+    [ "$#" -gt 0 ] || { echo "No models given" >&2; exit 1; }
+    for m in "$@"; do
+      [[ "$m" =~ ^[A-Za-z0-9._:/-]{1,128}$ ]] || { echo "Not a model name: $m" >&2; exit 1; }
+    done
+    install -d -m 0755 "$(dirname "$CLAUDE_DESKTOP_MANAGED")"
+    python3 - "$URL" "$@" > "$CLAUDE_DESKTOP_MANAGED.tmp" <<'PY'
+import json, sys
+url, models = sys.argv[1], sys.argv[2:]
+print(json.dumps({
+    "inferenceProvider": "gateway",
+    "inferenceGatewayBaseUrl": url,
+    "inferenceGatewayApiKey": "ollama",   # Ollama needs a key to be sent but ignores it
+    "inferenceModels": models,
+}, indent=2))
+PY
+    chown root:root "$CLAUDE_DESKTOP_MANAGED.tmp"
+    chmod 0644 "$CLAUDE_DESKTOP_MANAGED.tmp"
+    mv -f "$CLAUDE_DESKTOP_MANAGED.tmp" "$CLAUDE_DESKTOP_MANAGED"
     ;;
   webui-start)
     MIGRATED=false
@@ -270,7 +336,10 @@ case "$ACTION" in
     webui_ollama check
     ;;
   webui-ollama-fix)
-    OUT=$(webui_ollama fix)
+    # webui-ollama-fix [URL]: point Open WebUI at the Ollama at URL (default this laptop's).
+    TARGET="${MODE:-http://127.0.0.1:11434}"
+    valid_url "$TARGET" || { echo "Not a server address: $TARGET" >&2; exit 1; }
+    OUT=$(webui_ollama fix "$TARGET")
     echo "$OUT"
     if echo "$OUT" | grep -q '"changed": true'; then docker restart open-webui >/dev/null; fi
     ;;

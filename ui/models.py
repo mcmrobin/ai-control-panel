@@ -68,9 +68,11 @@ class ModelsPage:
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.banner = Adw.Banner(title="Ollama isn't running, so models can't be downloaded or listed.",
                                  button_label="Start Ollama")
-        self.banner.connect("button-clicked",
-                            lambda *_: win.exec_backend(["ollama-start"], "Starting Ollama"))
+        self.banner.connect("button-clicked", self._banner_clicked)
         outer.append(self.banner)
+        self.server = None          # label of the remote model server, None for this computer
+        self.remote_banner = Adw.Banner(title="")
+        outer.append(self.remote_banner)
         outer.append(self.stack)
         self.stack.set_vexpand(True)
         self.widget = outer
@@ -307,6 +309,33 @@ class ModelsPage:
         page.set_vexpand(True)
         return box
 
+    def show_server(self, remote, up, local_state):
+        """Which model server the page shows (remote label, or None for this
+        computer) and whether it answers; local_state is systemd's for Ollama here."""
+        self.server = remote
+        if remote:
+            self.banner.set_title(f"Ollama on {remote} isn't answering, so models can't be "
+                                  "downloaded or listed.")
+            self.banner.set_button_label("Services")
+            self.remote_banner.set_title(f"Models on {remote}. Fit ratings are for this computer's "
+                                         "hardware, not that one's.")
+        else:
+            self.banner.set_title("Ollama isn't installed. Install it in AI Stack, or use Ollama on "
+                                  "another computer (Services)." if local_state == "missing" else
+                                  "Ollama isn't running, so models can't be downloaded or listed.")
+            self.banner.set_button_label("AI Stack" if local_state == "missing" else "Start Ollama")
+        self.banner.set_revealed(not up)
+        self.remote_banner.set_revealed(bool(remote) and up)
+        self._local_state = local_state
+
+    def _banner_clicked(self, *_):
+        if self.server:
+            self.win.show_page("services")
+        elif getattr(self, "_local_state", None) == "missing":
+            self.win.show_page("stack")
+        else:
+            self.win.exec_backend(["ollama-start"], "Starting Ollama")
+
     def refresh_installed(self):
         def done(models, err):
             running = err is None
@@ -364,7 +393,8 @@ class ModelsPage:
         if tag in self.downloads:
             return
         if not catalog.running():
-            self.win.toast("Start Ollama first (Services, or the banner above)")
+            self.win.toast(f"Ollama on {self.server} isn't answering" if self.server else
+                           "Start Ollama first (Services, or the banner above)")
             self.banner.set_revealed(True)
             return
         cancel = threading.Event()

@@ -1,10 +1,52 @@
-"""Services: start/stop Docker, Ollama and Open WebUI, and who can reach them."""
+"""Services: where the models come from (Ollama on this computer or another
+one), Ollama and Open WebUI on this computer, and who can connect to them."""
 import webbrowser
 
 from gi.repository import Adw, Gdk, Gtk
 
 import hardware
+import servers
 from ui.common import button, label
+from ui.remote import FindDialog, sign_in
+
+HERE = "this computer"
+
+
+def where(url):
+    """'this computer' for a local address, else the remote server's label."""
+    host = url.split("//")[-1].rsplit(":", 1)[0]
+    if host in ("127.0.0.1", "localhost", "0.0.0.0", hardware.local_ip()):
+        return HERE
+    for k in servers.load()["known"]:
+        if k["url"].rstrip("/") == url.rstrip("/"):
+            return servers.label(k)
+    return host
+
+
+def _set_icon(img, level):
+    img.set_from_icon_name({"ok": "emblem-ok-symbolic", "warn": "dialog-warning-symbolic",
+                            "bad": "dialog-error-symbolic", "off": "media-playback-pause-symbolic",
+                            "wait": "content-loading-symbolic"}[level])
+    for cls in ("success", "warning", "error", "dim-label"):
+        img.remove_css_class(cls)
+    img.add_css_class({"ok": "success", "warn": "warning", "bad": "error", "off": "dim-label",
+                       "wait": "dim-label"}[level])
+
+
+def _toggle(names, callback):
+    """A two-way switch: names is [(name, label), ...]; callback(name) when the user flips it."""
+    tg = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
+    for n, text in names:
+        tg.add(Adw.Toggle(name=n, label=text))
+    tg._quiet = False
+    tg.connect("notify::active-name", lambda t, _p: None if t._quiet else callback(t.get_active_name()))
+    return tg
+
+
+def _set_toggle(tg, name):
+    tg._quiet = True
+    tg.set_active_name(name)
+    tg._quiet = False
 
 
 class ServicesPage:
@@ -15,163 +57,332 @@ class ServicesPage:
         self.win = win
         self.page = Adw.PreferencesPage()
         self.widget = self.page
-        self._updating = False  # set while showing backend state, so toggles don't fire
-        self.status = {}
-        self.net = {}
-        self.net_rows = {}   # key -> (row, port, copy button)
+        self.state = {}
+        self.remote_info = {}     # "ollama"/"webui" -> last probe of the remote server
+        self.cfg = servers.load()
+        servers.apply(self.cfg)
 
-        self._service("docker", "Docker Engine", "Runs Open WebUI. Its volumes are kept when stopped.",
-                      "docker-start", "docker-stop")
-        self._service("ollama", "Ollama", "Runs the models. Other apps talk to it on port 11434.",
-                      "ollama-start", "ollama-stop", net=("ollama-net", "11434"))
-        g = self._service("webui", "Open WebUI", "Chat with your models in the browser, on port 3000.",
-                          "webui-start", "webui-stop", net=("webui-net", "3000"))
-        g.set_header_suffix(button("Open", lambda: webbrowser.open("http://localhost:3000"),
-                                   ("flat",), icon="web-browser-symbolic"))
-        # Whether Open WebUI can actually reach Ollama (it lists no models if not).
-        self.conn_row = Adw.ActionRow(title="Connected to Ollama", subtitle="Checking…")
+        # ---- Model server: which Ollama everything uses
+        g = Adw.PreferencesGroup(
+            title="Model Server",
+            description="Ollama runs the models. Open WebUI, the Models page and the coding tools "
+                        "all use the one picked here.")
+        row = Adw.ActionRow(title="Use Ollama on")
+        self.src_toggle = _toggle([("here", "This computer"), ("remote", "Another computer")],
+                                  self._on_source)
+        row.add_suffix(self.src_toggle)
+        g.add(row)
+        self.src_row = Adw.ActionRow(title="", subtitle="")
+        self.src_icon = Gtk.Image()
+        self.src_row.add_prefix(self.src_icon)
+        self.src_row.add_suffix(button("Change…", lambda: self._find("ollama"), ("flat",)))
+        g.add(self.src_row)
+        self.page.add(g)
+
+        # ---- Ollama on this computer
+        self.ollama_group, self.ollama_status = self._service(
+            "Ollama on This Computer", "Runs models on this computer's own hardware.",
+            "ollama-start", "ollama-stop", "Ollama")
+        self.ollama_reach, self.ollama_tg, self.ollama_copy = self._reach(
+            self.ollama_group, "ollama", "ollama-net", 11434, "Ollama")
+
+        # ---- Docker (Open WebUI runs in it)
+        self.docker_group, self.docker_status = self._service(
+            "Docker Engine", "Runs Open WebUI on this computer. Its volumes are kept when stopped.",
+            "docker-start", "docker-stop", "Docker Engine")
+
+        # ---- Open WebUI
+        g = Adw.PreferencesGroup(title="Open WebUI", description="Chat with your models in the browser.")
+        g.set_header_suffix(button("Open", self._open_webui, ("flat",), icon="web-browser-symbolic"))
+        row = Adw.ActionRow(title="Use Open WebUI on")
+        self.webui_toggle = _toggle([("here", "This computer"), ("remote", "Another computer")],
+                                    self._on_webui_source)
+        row.add_suffix(self.webui_toggle)
+        g.add(row)
+        # remote
+        self.webui_remote_row = Adw.ActionRow()
+        self.webui_remote_icon = Gtk.Image()
+        self.webui_remote_row.add_prefix(self.webui_remote_icon)
+        self.webui_signin_btn = button("Sign In…", self._webui_sign_in, ("flat",))
+        self.webui_remote_row.add_suffix(self.webui_signin_btn)
+        self.webui_remote_row.add_suffix(button("Change…", lambda: self._find("webui"), ("flat",)))
+        g.add(self.webui_remote_row)
+        # this computer
+        self.webui_row = Adw.ActionRow(title="Status")
+        self.webui_status = label("Checking…", ("dim-label",))
+        self.webui_row.add_suffix(self.webui_status)
+        self.webui_row.add_suffix(button("", lambda: win.exec_backend(["webui-start"], "Starting Open WebUI"),
+                                         ("flat",), icon="media-playback-start-symbolic",
+                                         tooltip="Start Open WebUI"))
+        self.webui_row.add_suffix(button("", lambda: win.exec_backend(["webui-stop"], "Stopping Open WebUI"),
+                                         ("flat",), icon="media-playback-stop-symbolic",
+                                         tooltip="Stop Open WebUI"))
+        g.add(self.webui_row)
+        self.webui_reach, self.webui_tg, self.webui_copy = self._reach(g, "webui", "webui-net", 3000,
+                                                                       "Open WebUI")
+        # Whether this computer's Open WebUI can reach the chosen Ollama.
+        self.conn_row = Adw.ActionRow(title="Connection to Ollama", subtitle="Checking…")
         self.conn_icon = Gtk.Image(icon_name="content-loading-symbolic")
         self.conn_row.add_prefix(self.conn_icon)
-        self.fix_btn = button("Fix", self._fix, ("suggested-action",),
-                              tooltip="Point Open WebUI at this laptop's Ollama and remove saved "
-                                      "addresses that don't answer, then restart Open WebUI")
+        self.fix_btn = button("Fix", self._fix, ("suggested-action",))
         self.fix_btn.set_visible(False)
         self.conn_row.add_suffix(self.fix_btn)
         g.add(self.conn_row)
+        self.page.add(g)
+        self._show_sources()
 
-    def _service(self, key, title, desc, start, stop, net=None):
+    # ---------------------------------------------------------- building ----
+
+    def _service(self, title, desc, start, stop, name):
         group = Adw.PreferencesGroup(title=title, description=desc)
         row = Adw.ActionRow(title="Status")
         st = label("Checking…", ("dim-label",))
         row.add_suffix(st)
-        row.add_suffix(button("", lambda: self.win.exec_backend([start], f"Starting {title}"),
-                              ("flat",), icon="media-playback-start-symbolic", tooltip=f"Start {title}"))
-        row.add_suffix(button("", lambda: self.win.exec_backend([stop], f"Stopping {title}"),
-                              ("flat",), icon="media-playback-stop-symbolic", tooltip=f"Stop {title}"))
+        row.add_suffix(button("", lambda: self.win.exec_backend([start], f"Starting {name}"),
+                              ("flat",), icon="media-playback-start-symbolic", tooltip=f"Start {name}"))
+        row.add_suffix(button("", lambda: self.win.exec_backend([stop], f"Stopping {name}"),
+                              ("flat",), icon="media-playback-stop-symbolic", tooltip=f"Stop {name}"))
         group.add(row)
-        self.status[key] = st
-        if net:
-            action, port = net
-            nrow = Adw.ActionRow(title="Reachable from", subtitle="Checking…")
-            nrow.set_subtitle_selectable(True)
-            copy = button("", lambda k=key: self._copy(k), ("flat",), icon="edit-copy-symbolic",
-                          tooltip="Copy the address other devices use")
-            copy.set_visible(False)
-            nrow.add_suffix(copy)
-            self.net_rows[key] = (nrow, port, copy)
-            tg = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
-            tg.add(Adw.Toggle(name="local", label="Laptop"))
-            tg.add(Adw.Toggle(name="network", label="Network"))
-            tg.connect("notify::active-name", self._on_net, action, title)
-            nrow.add_suffix(tg)
-            group.add(nrow)
-            self.net[key] = tg
         self.page.add(group)
-        return group
+        return group, st
+
+    def _reach(self, group, key, action, port, name):
+        row = Adw.ActionRow(title="Who can connect", subtitle="Checking…")
+        row.set_subtitle_selectable(True)
+        copy = button("", lambda: self._copy(port), ("flat",), icon="edit-copy-symbolic",
+                      tooltip="Copy the address other computers use")
+        copy.set_visible(False)
+        row.add_suffix(copy)
+
+        def flip(mode):
+            self.win.exec_backend([action, mode], f"Sharing {name} with your network" if mode == "network"
+                                  else f"Making {name} private to this computer")
+        tg = _toggle([("local", "This computer"), ("network", "Your network")], flip)
+        row.add_suffix(tg)
+        group.add(row)
+        return row, tg, copy
+
+    # ----------------------------------------------------------- sources ----
+
+    def _remote(self, kind):
+        return self.cfg.get(kind)
+
+    def _show_sources(self):
+        o, w = self._remote("ollama"), self._remote("webui")
+        _set_toggle(self.src_toggle, "remote" if o else "here")
+        self.src_row.set_visible(bool(o))
+        if o:
+            self.src_row.set_title(servers.label(o))
+            info = self.remote_info.get("ollama")
+            if info is None:
+                self.src_row.set_subtitle(f"{o['url']} · checking…")
+                _set_icon(self.src_icon, "wait")
+            elif info.get("version"):
+                n = len(info.get("models") or [])
+                self.src_row.set_subtitle(f"Connected · {o['url']} · Ollama {info['version']} · "
+                                          f"{n} model{'s' if n != 1 else ''}")
+                _set_icon(self.src_icon, "ok")
+            else:
+                self.src_row.set_subtitle(f"Not answering at {o['url']}. Is that computer on, with "
+                                          "Ollama shared with the network?")
+                _set_icon(self.src_icon, "bad")
+        self.ollama_group.set_description(
+            "Runs models on this computer's own hardware." if not o else
+            f"Not in use: the model server is {servers.label(o)}. You can still run it here, "
+            "for example to share it with other computers.")
+
+        _set_toggle(self.webui_toggle, "remote" if w else "here")
+        self.webui_remote_row.set_visible(bool(w))
+        for r in (self.webui_row, self.webui_reach, self.conn_row):
+            r.set_visible(not w)
+        self.docker_group.set_description(
+            "Runs Open WebUI on this computer. Its volumes are kept when stopped." if not w else
+            "Runs Open WebUI on this computer, which isn't in use now.")
+        if w:
+            self.webui_remote_row.set_title(servers.label(w))
+            info = self.remote_info.get("webui")
+            if info is None:
+                self.webui_remote_row.set_subtitle(f"{w['url']} · checking…")
+                _set_icon(self.webui_remote_icon, "wait")
+                self.webui_signin_btn.set_visible(False)
+            elif info.get("error") == "signed out":
+                self.webui_remote_row.set_subtitle(f"{w['url']} · not signed in")
+                _set_icon(self.webui_remote_icon, "warn")
+                self.webui_signin_btn.set_visible(True)
+            elif info.get("error"):
+                self.webui_remote_row.set_subtitle(f"{w['url']} · {info['error']}")
+                _set_icon(self.webui_remote_icon, "bad")
+                self.webui_signin_btn.set_visible(info.get("auth", False))
+            else:
+                n = len(info.get("models") or [])
+                self.webui_remote_row.set_subtitle(
+                    f"Signed in as {info.get('user') or 'you'} · {w['url']} · "
+                    f"{n} model{'s' if n != 1 else ''}")
+                _set_icon(self.webui_remote_icon, "ok")
+                self.webui_signin_btn.set_visible(False)
+
+    def _save(self):
+        servers.save(self.cfg)
+        servers.apply(self.cfg)
+        self._show_sources()
+        self.win.sources_changed()
+
+    def _on_source(self, mode):
+        if mode == "here":
+            self.cfg["ollama"] = None
+            self.remote_info.pop("ollama", None)
+            self._save()
+        else:
+            self._find("ollama")
+
+    def _on_webui_source(self, mode):
+        if mode == "here":
+            if self.cfg.get("webui"):
+                servers.sign_out(self.cfg["webui"])     # don't keep a sign-in that isn't used
+            self.cfg["webui"] = None
+            self.remote_info.pop("webui", None)
+            self._save()
+        else:
+            self._find("webui")
+
+    def _find(self, kind):
+        def pick(f):
+            server = {k: f[k] for k in ("url", "host", "ip") if k in f}
+            servers.remember(self.cfg, {"kind": kind, **server})
+            if kind == "ollama":
+                self.cfg["ollama"] = server
+                self.remote_info["ollama"] = f if f.get("version") else None
+                self._save()
+                self.win.toast(f"Using Ollama on {servers.label(server)}")
+            else:
+                self._webui_sign_in(server)
+        FindDialog(self.win, kind, pick, on_close=self._show_sources)
+
+    def _webui_sign_in(self, server=None):
+        server = server or self.cfg["webui"]
+
+        def done(info):
+            self.cfg["webui"] = {**server, "user": info.get("user")}
+            self.remote_info["webui"] = info
+            self._save()
+            self.win.toast(f"Signed in to Open WebUI on {servers.label(server)}")
+        sign_in(self.win, server, done, on_cancel=self._show_sources)
+
+    def show_remote(self, kind, info):
+        """Result of the window's periodic check of a remote server."""
+        self.remote_info[kind] = info
+        self._show_sources()
+
+    def _open_webui(self):
+        w = self._remote("webui")
+        webbrowser.open(w["url"] if w else servers.LOCAL_WEBUI)
+
+    # -------------------------------------------------- this computer ----
+
+    def _copy(self, port):
+        addr = f"http://{hardware.local_ip()}:{port}"
+        Gdk.Display.get_default().get_clipboard().set(addr)
+        self.win.toast(f"Copied {addr}")
+
+    def _show_reach(self, row, copy, port, mode):
+        ip = hardware.local_ip()
+        offline = ip.startswith("127.")
+        if mode == "network":
+            row.set_subtitle(f"Any computer on your network, at http://{ip}:{port}" if not offline else
+                             f"Any computer on your network, once this computer is connected "
+                             f"(port {port})")
+        else:
+            row.set_subtitle(f"Only this computer, at http://localhost:{port}")
+        copy.set_visible(mode == "network" and not offline)
 
     def _fix(self):
+        target = servers.ollama_url(self.cfg)
+        name = where(target)
         self.win.confirm(
             "Connect Open WebUI to Ollama?",
-            "Open WebUI's Ollama connections are set to this laptop's Ollama "
-            "(http://127.0.0.1:11434), and saved addresses that don't answer are removed; "
-            "other Ollama servers that work are kept. Open WebUI then restarts, which takes "
-            "about half a minute. Chats and settings are kept.",
-            "Fix", lambda: self.win.exec_backend(["webui-ollama-fix"], "Connecting Open WebUI to Ollama"))
+            f"Open WebUI on this computer is set to use Ollama on {name} ({target}), and saved "
+            "addresses that don't answer are removed; other Ollama servers that work are kept. "
+            "Open WebUI then restarts, which takes about half a minute. Chats and settings are kept.",
+            "Connect", lambda: self.win.exec_backend(["webui-ollama-fix", target],
+                                                     "Connecting Open WebUI to Ollama"))
 
     def show_connection(self, s, c):
         """s: service status; c: webui-ollama-check result, or None if not checked."""
-        def show(text, sub, level, fix=False):
+        target = servers.ollama_url(self.cfg)
+        tname = where(target)
+
+        def show(text, sub, level, fix=None):
             self.conn_row.set_title(text)
             self.conn_row.set_subtitle(sub)
-            icon = {"ok": "emblem-ok-symbolic", "warn": "dialog-warning-symbolic",
-                    "bad": "dialog-error-symbolic", "off": "media-playback-pause-symbolic"}[level]
-            self.conn_icon.set_from_icon_name(icon)
-            for cls in ("success", "warning", "error", "dim-label"):
-                self.conn_icon.remove_css_class(cls)
-            self.conn_icon.add_css_class({"ok": "success", "warn": "warning", "bad": "error",
-                                          "off": "dim-label"}[level])
-            self.fix_btn.set_visible(fix)
+            _set_icon(self.conn_icon, level)
+            self.fix_btn.set_visible(bool(fix))
+            if fix:
+                self.fix_btn.set_label(fix)
 
         if s.get("docker") != "active" or s.get("webui") != "running":
             return show("Connection to Ollama", "Start Open WebUI to check it.", "off")
-        if s.get("ollama") != "active":
-            return show("Connection to Ollama", "Ollama is stopped, so Open WebUI has no models. "
-                        "Start Ollama above.", "off")
+        if tname == HERE and s.get("ollama") != "active":
+            return show("Connection to Ollama", "Ollama on this computer is stopped, so Open WebUI "
+                        "has no models. Start it above.", "off")
         if c is None:
-            return show("Connection to Ollama", "Checking…", "off")
+            return show("Connection to Ollama", "Checking…", "wait")
         if c.get("error"):
             if c["error"] == "not running":
-                return show("Connection to Ollama", "Open WebUI is starting…", "off")
+                return show("Connection to Ollama", "Open WebUI is starting…", "wait")
             return show("Couldn't check the connection", c["error"], "warn")
         if not c.get("enabled", True):
             return show("Not connected to Ollama",
-                        "Ollama is turned off in Open WebUI's connection settings.", "bad", True)
+                        "Ollama is turned off in Open WebUI's connection settings.", "bad", "Fix")
         models = c.get("models") or {}
         off = set(c.get("disabled") or [])
         working = {u: n for u, n in models.items() if n is not None and u not in off}
         dead = [u for u, n in models.items() if n is None]
+        uses_target = any(u.rstrip("/") == target.rstrip("/") or
+                          (tname == HERE and where(u) == HERE) for u in working)
         if working:
-            n = max(working.values())
-            text = f"Connected to Ollama · {n} model{'s' if n != 1 else ''}"
+            parts = [f"Ollama on {where(u)} ({u}): {n} model{'s' if n != 1 else ''}"
+                     for u, n in working.items()]
+            total = sum(working.values())
+            first = where(next(iter(working)))
+            text = f"Connected to Ollama on {first} · {total} model{'s' if total != 1 else ''}" \
+                if len(working) == 1 else \
+                f"Connected to {len(working)} Ollama servers · {total} models"
+            if not uses_target:
+                return show(text, "; ".join(parts) + f". Not using the model server picked above, "
+                                  f"on {tname}.", "warn", f"Use {tname.split(' (')[0]}" if tname != HERE else "Fix")
             if dead:
-                return show(text, f"Also has a saved address that doesn't answer ({', '.join(dead)}). "
-                                  "Fix removes it.", "warn", True)
-            return show(text, "via " + ", ".join(working), "ok")
+                return show(text, "; ".join(parts) + f". Also has a saved address that doesn't "
+                                  f"answer ({', '.join(dead)}); Fix removes it.", "warn", "Fix")
+            return show(text, "; ".join(parts), "ok")
         return show("Not connected to Ollama",
                     "Open WebUI can't reach Ollama at " + (", ".join(models) or "any address") +
-                    ", so it shows no models.", "bad", True)
-
-    def _address(self, key):
-        port = self.net_rows[key][1]
-        return f"http://{hardware.local_ip()}:{port}"
-
-    def _copy(self, key):
-        Gdk.Display.get_default().get_clipboard().set(self._address(key))
-        self.win.toast(f"Copied {self._address(key)}")
-
-    def _show_reach(self, key, mode):
-        row, port, copy = self.net_rows[key]
-        ip = hardware.local_ip()
-        offline = ip.startswith("127.")
-        if mode == "network":
-            row.set_subtitle(f"Any device on your network: {self._address(key)}" if not offline else
-                             f"Any device on your network, once this laptop is connected "
-                             f"(listening on 0.0.0.0:{port})")
-        else:
-            row.set_subtitle(f"This laptop only: http://localhost:{port}. Switch to Network to use "
-                             f"it from other devices" + ("" if offline else f" at {ip}:{port}") + ".")
-        copy.set_visible(mode == "network" and not offline)
-
-    def _on_net(self, tg, _pspec, action, title):
-        if self._updating:
-            return
-        mode = tg.get_active_name()
-        self.win.exec_backend([action, mode], f"Switching {title} to "
-                              f"{'full network' if mode == 'network' else 'local only'}")
+                    ", so it shows no models.", "bad", "Fix")
 
     def show_state(self, s):
         """s: dict from the backend's status action."""
-        self._updating = True
-        try:
-            def show(key, text, on):
-                lbl = self.status[key]
-                lbl.set_label(text)
-                for c in ("dim-label", "status-on", "status-off"):
-                    lbl.remove_css_class(c)
-                lbl.add_css_class("status-on" if on else "status-off")
+        self.state = s
 
-            docker_on = s["docker"] == "active"
-            show("docker", "Running" if docker_on else "Stopped", docker_on)
-            show("ollama", "Running" if s["ollama"] == "active" else "Stopped", s["ollama"] == "active")
-            self.net["ollama"].set_active_name(s["ollama_net"])
-            self._show_reach("ollama", s["ollama_net"])
-            if not docker_on:
-                show("webui", "Docker is off", False)
-                self._show_reach("webui", s["webui_net"])
-            else:
-                up = s["webui"] == "running"
-                show("webui", "Running" if up else ("Not installed" if s["webui"] == "missing" else "Stopped"), up)
-                self.net["webui"].set_active_name(s["webui_net"])
-                self._show_reach("webui", s["webui_net"])
-        finally:
-            self._updating = False
+        def show(lbl, text, on):
+            lbl.set_label(text)
+            for c in ("dim-label", "status-on", "status-off"):
+                lbl.remove_css_class(c)
+            lbl.add_css_class("status-on" if on else ("dim-label" if text == "Not installed" else "status-off"))
+
+        def state(v):
+            return "Running" if v == "active" else ("Not installed" if v == "missing" else "Stopped")
+        docker_on = s["docker"] == "active"
+        show(self.docker_status, state(s["docker"]), docker_on)
+        show(self.ollama_status, state(s["ollama"]), s["ollama"] == "active")
+        self.ollama_reach.set_visible(s["ollama"] != "missing")
+        _set_toggle(self.ollama_tg, s["ollama_net"])
+        self._show_reach(self.ollama_reach, self.ollama_copy, 11434, s["ollama_net"])
+        if s["docker"] == "missing":
+            show(self.webui_status, "Docker isn't installed", False)
+        elif not docker_on:
+            show(self.webui_status, "Docker is off", False)
+        else:
+            up = s["webui"] == "running"
+            show(self.webui_status, "Running" if up else
+                 ("Not installed" if s["webui"] == "missing" else "Stopped"), up)
+        _set_toggle(self.webui_tg, s["webui_net"])
+        self._show_reach(self.webui_reach, self.webui_copy, 3000, s["webui_net"])
