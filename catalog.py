@@ -284,7 +284,7 @@ def kv_from_info(info):
 
 def kv_estimate(size):
     """Bytes per token at f16 for a model we only know the download size of.
-    Measured on common models (Llama 3.1 8B: 128 KB, Qwen2.5 7B: 56 KB,
+    Measured on common models (Llama 3.1 8B: 128 KB, Llama 3.2 3B: 112 KB,
     Llama 3 70B: 320 KB); this leans high so a model isn't rated too kindly.
     Installed models use their real metadata instead."""
     params = max(1e8, (size - 0.05 * GB) / 0.62)
@@ -306,9 +306,9 @@ def context_memory(size, hw, kv=None, max_ctx=None):
 def need_memory(size, ctx_bytes=0):
     """Memory to run a model of this download size: the weights, the context
     cache and working buffers. Checked against the buffers Ollama logs at a
-    64k context with the 8-bit cache: Llama 3.1 8B 10.1 GB (formula 10.2),
-    Qwen2.5-Coder 7B at its 32k limit 6.0 GB (6.4). (`ollama ps` reports less
-    when part of a model is on the CPU, so it isn't used for this.)"""
+    64k context with the 8-bit cache: Llama 3.1 8B 10.1 GB (formula 10.2);
+    Gemma 4 E2B's context cache 220 MB (kv_from_info: 217 MB). (`ollama ps`
+    reports less when part of a model is on the CPU, so it isn't used for this.)"""
     return size * 1.05 + ctx_bytes + 0.5 * GB
 
 
