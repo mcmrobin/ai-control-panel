@@ -222,7 +222,11 @@ class Window(Adw.ApplicationWindow):
         def done(s, err):
             if not s:
                 return
+            changed = {k: s.get(k) for k in ("ollama", "hf")} != \
+                {k: self.status.get(k) for k in ("ollama", "hf")}
             self.status = s
+            if changed:      # installed or removed: the download buttons follow
+                self.pages["models"].apply_filters()
             self.webui_state = s["webui"] if s["docker"] == "active" else "unknown"
             self.pages["services"].show_state(s)
             self._check_connection(s)

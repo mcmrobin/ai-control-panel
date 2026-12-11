@@ -109,8 +109,12 @@ class OverridesPage:
     def _on_foreign(self, row, _p):
         if self._quiet:
             return
-        # The Models page's checkbox asks for the acceptance and calls sync_foreign().
-        self.win.pages["models"].foreign.set_active(row.get_active())
+        models = self.win.pages["models"]
+        if not row.get_active():
+            models._set_foreign(False)
+            return
+        risk.confirm_show(self.win, lambda: models._set_foreign(True),
+                          lambda: self._set(row, False))
 
     def on_show(self):
         self.refresh()

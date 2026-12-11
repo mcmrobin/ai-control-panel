@@ -135,15 +135,13 @@ class ModelsPage:
             bar.append(w)
         box.append(bar)
 
-        # Models made outside the United States: hidden unless you accept the risk.
-        self.foreign = Gtk.CheckButton(label="Show models made outside the United States (at your own risk)")
-        self.foreign.connect("toggled", self._on_foreign)
-        box.append(self.foreign)
+        # Models made outside the United States: hidden unless you accept the risk on Overrides.
         self.foreign_warning = label(
-            "⚠ Showing models made outside the United States. You accepted all risk and liability "
-            "for downloading and using them; every download is purely between you, Ollama and the "
-            "model's maker, and the author of AI Control Panel is not liable for any of it. "
-            "Flags are the panel's best guess, not legal advice.", ("error",), wrap=True)
+            "⚠ Showing models made outside the United States (Overrides). You accepted all risk "
+            "and liability for downloading and using them; every download is purely between you, "
+            "the site it comes from and the model's maker, and the author of AI Control Panel is "
+            "not liable for any of it. Flags are the panel's best guess, not legal advice.",
+            ("error",), wrap=True)
         self.foreign_warning.set_visible(False)
         box.append(self.foreign_warning)
 
@@ -321,6 +319,9 @@ class ModelsPage:
         elif r["fit"] in ("big", "disk", "server"):
             btn.set_sensitive(False)
             btn.set_tooltip_text(r["why"][:1].upper() + r["why"][1:])
+        elif self._no_server("ollama" if r["format"] == "gguf" else "hf"):
+            btn.set_sensitive(False)
+            btn.set_tooltip_text(self._no_server("ollama" if r["format"] == "gguf" else "hf"))
         return btn
 
     def download_hf(self, r, quant=None):
@@ -449,7 +450,7 @@ class ModelsPage:
         text = (f"{len(rows)} of {len(self.all_rows)} " +
                 ("Hugging Face models match" if self.source == "hf" else "models and sizes match"))
         if not self.show_foreign:
-            text += ", showing only models made in the United States"
+            text += ", showing only models made in the United States (Overrides shows others)"
         if len(rows) > MAX_ROWS:
             text += f"; showing the first {MAX_ROWS}"
         if estimated:
@@ -490,7 +491,24 @@ class ModelsPage:
         btn = button("", lambda: self.download(tag), ("flat",), icon="folder-download-symbolic",
                      tooltip=f"Download {tag}")
         btn.set_sensitive(level not in ("big", "disk"))
+        blocked = self._no_server("ollama")
+        if blocked:
+            btn.set_sensitive(False)
+            btn.set_tooltip_text(blocked)
         return btn
+
+    def _no_server(self, kind):
+        """Why a download can't go to its server, or None. kind: "ollama" or "hf".
+        A server that is installed but stopped doesn't block: downloading asks to start it."""
+        st = self.win.status
+        if kind == "ollama":
+            if self.server or st.get("ollama") != "missing":    # remote Ollama, or installed here
+                return None
+            return ("Ollama isn't installed: install it on AI Stack, or use Ollama on another "
+                    "computer (Services)")
+        if st.get("hf", "missing") != "missing":
+            return None
+        return "The Hugging Face server isn't installed: install it on AI Stack first"
 
     # ------------------------------------------------------------- details ----
 
@@ -713,21 +731,8 @@ class ModelsPage:
 
     # ----------------------------------------------------------- downloads ----
 
-    def _on_foreign(self, cb):
-        if getattr(cb, "_quiet", False):
-            return
-        if not cb.get_active():
-            self._set_foreign(False)
-            return
-
-        def cancel():
-            cb._quiet = True
-            cb.set_active(False)
-            cb._quiet = False
-            self.win.pages["overrides"].sync_foreign()
-        risk.confirm_show(self.win, lambda: self._set_foreign(True), cancel)
-
     def _set_foreign(self, on):
+        """Show models made outside the US (after Overrides' warning), or hide them."""
         self.show_foreign = on
         self.foreign_warning.set_visible(on)
         self.win.pages["overrides"].sync_foreign()

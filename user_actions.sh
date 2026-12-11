@@ -52,6 +52,8 @@ aws_cli_install() {
 HF_DIR="$HOME/.local/share/ai-control-panel/hf-server"
 HF_UNIT="ai-hf-server.service"
 HF_PORT=8000
+# The Hugging Face cache the panel downloads into; the service reads the same one.
+HF_CACHE_HOME="${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}"
 
 hf_server_install() {
   python3 "$HERE/requirements.py" --check hf-server || exit 1
@@ -67,6 +69,7 @@ Description=Hugging Face server (transformers serve) for AI Control Panel
 
 [Service]
 Environment=HF_HUB_OFFLINE=1
+Environment=HF_HOME=$HF_CACHE_HOME
 ExecStart=$HF_DIR/bin/transformers serve --host 127.0.0.1 --port $HF_PORT
 Restart=on-failure
 EOF

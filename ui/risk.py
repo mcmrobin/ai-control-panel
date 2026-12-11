@@ -20,8 +20,9 @@ SHOW_BODY = (
     "If you go on, you alone decide whether you may download and use these models, and you "
     "alone are responsible for every consequence: fines, penalties, claims, lost work, data "
     "exposure or anything else.\n\n"
-    "Every download comes straight from Ollama's library (ollama.com) to your computer. It is "
-    f"purely between you, Ollama and the model's maker. {AUTHOR[0].upper() + AUTHOR[1:]} is not "
+    "Every download comes straight from Ollama's library (ollama.com) or Hugging Face "
+    "(huggingface.co) to your computer. It is purely between you, that site, whoever uploaded "
+    f"the model and the model's maker. {AUTHOR[0].upper() + AUTHOR[1:]} is not "
     "a party to it and accepts no liability for it. The software is provided \"as is\", without "
     "warranty of any kind (see the MIT license).")
 
@@ -31,8 +32,9 @@ SHOW_CHECKS = [
     "school's rules and any contract I am bound by.",
     "I accept all risk. I alone am liable for any fines, penalties, legal claims or other "
     "consequences of downloading or using these models.",
-    "I understand that every download comes from Ollama's library (ollama.com), and that "
-    "any download and use is purely between me, Ollama and the model's maker.",
+    "I understand that every download comes from Ollama's library (ollama.com) or Hugging Face "
+    "(huggingface.co), and that any download and use is purely between me, that site, the "
+    "uploader and the model's maker.",
     f"I release {AUTHOR} from any liability for these models and for my use of them, and "
     "I will not hold them responsible for anything that results.",
     "I understand that a model's country is the panel's best guess from its name, and may be "

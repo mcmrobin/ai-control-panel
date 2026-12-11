@@ -74,9 +74,11 @@ Switch the list to **Hugging Face** to see the most downloaded chat models there
 - **GGUF, runs on Ollama:** GGUF files are built for llama.cpp, which Ollama runs. They download through Ollama itself and show up with your other Ollama models. Open one to pick a quantization; Q4_K_M is the default.
 - **Transformers, runs on the Hugging Face server:** the original weights, built for Hugging Face's Transformers library. They download to Hugging Face's own cache (`~/.cache/huggingface`) and run on the Hugging Face server. On a computer that can't run that server, they're marked **No server** and can't be downloaded.
 
-A model only ever runs on the server it was built for. Typing in the search box also searches Hugging Face itself. Gated models, whose makers ask you to accept a license and sign in on huggingface.co, are listed but can't be downloaded yet.
+A model only ever runs on the server it was built for, and its download goes where that server looks: Ollama pulls GGUF models into its own model store, and the Hugging Face server reads the same cache the panel downloads into. A download button is off while its server isn't installed (install it on AI Stack); a server that's installed but stopped is fine, since downloading through Ollama offers to start it. Typing in the search box also searches Hugging Face itself. Gated models, whose makers ask you to accept a license and sign in on huggingface.co, are listed but can't be downloaded yet.
 
 ![Discover switched to Hugging Face: GGUF models that run on Ollama, with their flags and badges](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/models-hf.png)
+
+![A GGUF model from Hugging Face: who made it, that it runs on Ollama, and each quantization with its size and badge](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/hf-details.png)
 
 **Installed** lists the models you have, by the server they run on: **On Ollama** (from Ollama's library, or GGUF from Hugging Face) and **On the Hugging Face Server** (Transformers models), with where each came from, its size, which are loaded right now and how much of each is on the graphics card. Downloads show progress and can be cancelled; downloading again resumes.
 
@@ -86,7 +88,7 @@ A model only ever runs on the server it was built for. Typing in the search box 
 
 Only models made in the United States are shown by default, because the use of some foreign AI models, especially from China, is restricted or under scrutiny in the US. Each model has the flag of the country of the company or lab that made it; a fine-tune of another model also shows the flag of its base model, and counts as made outside the US if its base was. On Hugging Face the panel goes by the account that uploaded the model and the base model Hugging Face records for it; for accounts that only convert other makers' models (such as bartowski or unsloth), the maker is the base model's. Models the panel can't place show a white flag and are treated as made outside the US: downloading one, from Ollama or Hugging Face, asks you to tick that you checked who made it yourself, along with the other statements.
 
-To see the others, tick **Show models made outside the United States (at your own risk)**. A warning comes up, and you have to tick every one of its statements before it lets you go on: that you have checked you're allowed to use these models, that you accept all risk and liability, that every download is between you, the site it comes from (Ollama or Hugging Face) and the model's maker, that you release the author of AI Control Panel from any liability, and that the flags are a best guess. Each model made outside the US asks again, with its own statements, before it downloads. Every acceptance is written, with the time, to `~/.config/ai-control-panel/acknowledgements.log`. The box is unticked again every time the panel starts. The same switch is on the **Overrides** page.
+To see the others, turn on **Show models made outside the United States** on the **Overrides** page. A warning comes up, and you have to tick every one of its statements before it lets you go on: that you have checked you're allowed to use these models, that you accept all risk and liability, that every download is between you, the site it comes from (Ollama or Hugging Face) and the model's maker, that you release the author of AI Control Panel from any liability, and that the flags are a best guess. Each model made outside the US asks again, with its own statements, before it downloads. Every acceptance is written, with the time, to `~/.config/ai-control-panel/acknowledgements.log`. It's off again every time the panel starts. While it's on, a red warning above the list says so.
 
 ![The warning before models made outside the United States are shown, with the statements to tick](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/foreign-dialog.png)
 
@@ -109,6 +111,8 @@ From that it works out three limits, as model download sizes:
 Start and stop Ollama, Docker and Open WebUI, and choose who can connect to them: **This computer** only, or **Your network**, so a phone or another laptop at home can use the models too. When shared, the panel shows the address other computers use, with a copy button.
 
 On a computer that can run them, **Hugging Face Server** and **Hugging Face Chat UI** are here too. Only one model server runs at a time: starting Ollama while the Hugging Face server runs (or the other way round) offers to stop the other first, unless the computer has enough graphics memory for both (16 GB, and 32 GB of memory) or you allow it on **Overrides**. On a computer that can't run them, they're listed with the minimum requirements it doesn't meet, and their buttons are off.
+
+![Services on a laptop too old for the Hugging Face server: its requirements not met, with Chat UI turned off too](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/services-hf.png)
 
 Under Open WebUI, **Connection to Ollama** checks that Open WebUI can actually reach Ollama and shows how many models it sees. If it can't (Open WebUI then shows no models at all), **Fix** repairs the connection.
 
@@ -147,6 +151,8 @@ Three pages install and update everything the laptop needs, each with the same l
 - **Apps:** Claude Desktop, VS Code and Android Studio, each with an **Open** button.
 - **Dev Tools:** Git, GitHub CLI, AWS CLI, Google Cloud CLI, C/C++ build tools, Python, Node.js, Java, Go and Rust.
 
+![AI Stack, with the Hugging Face server and Chat UI listed but not installable on this laptop](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/ai-stack.png)
+
 ![The Dev Tools page, listing each tool with its installed and latest version](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/dev-tools.png)
 
 **Check for updates** re-reads every version, and hovering a row shows full package versions and why it does or doesn't update itself.
@@ -156,7 +162,7 @@ Three pages install and update everything the laptop needs, each with the same l
 The panel's defaults keep you on the safe side; **Overrides** collects the switches that go past them. Each asks you to tick its statements before it turns on, and every acceptance is logged.
 
 - **Let both model servers run at once:** off by default unless this computer has enough graphics memory and memory for a model on each (then it's on, and needs no override). On, both can run, at your own risk: models and other apps may run out of memory or crash.
-- **Show models made outside the United States:** the same switch as on the Models page; off every time the panel starts.
+- **Show models made outside the United States:** the only place to turn it on; off every time the panel starts.
 - **Minimum requirements** are listed, and can't be overridden: software this computer can't run stays listed but can't be installed or started.
 
 ![The Overrides page: both model servers, models made outside the US, and minimum requirements not met on this laptop](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/overrides.png)
