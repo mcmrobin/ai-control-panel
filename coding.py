@@ -1,20 +1,22 @@
 """Coding tools and where they get their model: Claude (your subscription) or
 an Ollama model (free, runs on your own hardware). No GTK here.
 
-- Claude Code (the terminal app, its VS Code extension, and the Code tab in
-  Claude Desktop all read ~/.claude/settings.json): local mode adds the
-  documented environment settings that point it at Ollama's
-  Anthropic-compatible API (docs.ollama.com/integrations/claude-code).
-  Claude mode removes exactly those settings again, restoring any values you
-  had before.
-- Claude Desktop: its chats and Cowork run only on Claude models (its
-  third-party mode drops any model it can't tell is Claude), so the panel
-  only restarts it. Its Code tab follows the Claude Code switch.
+- Claude Code: local mode never touches ~/.claude/settings.json, which Claude
+  Desktop's Code tab also reads (and which it overrides with its own server
+  and model anyway). Instead it puts the documented environment settings for
+  Ollama's Anthropic-compatible API (docs.ollama.com/integrations/claude-code)
+  only where they're used:
+  - a `claude-local` command (~/.local/bin), so `claude` stays on Claude;
+  - VS Code's Claude Code extension (its claudeCode.environmentVariables
+    setting, for the sessions it starts).
+- Claude Desktop: runs only Claude models (its third-party mode drops any
+  model it can't tell is Claude), so the panel only restarts it.
 - VS Code: Ollama's extension (Ollama.ollama) adds Ollama models to the chat's
   model picker; GitHub Copilot Chat can also use them (Manage Models > Ollama).
 """
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -26,66 +28,148 @@ COPILOT_EXT = "GitHub.copilot-chat"
 CLAUDE_EXT = "anthropic.claude-code"
 CONTEXT_NEEDED = 65536   # Ollama's docs: coding tools need a 64k-token context or more
 
-# What local mode sets in Claude Code's settings (all of them, every model slot).
+# What local mode sets (every model slot, so nothing falls through to Claude).
 MODEL_KEYS = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
               "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL")
-LOCAL_KEYS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY") + MODEL_KEYS
-SAVED = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                     "ai-control-panel", "claude-code-before.json")
+LOCAL_KEYS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+              "CLAUDE_CODE_MAX_CONTEXT_TOKENS") + MODEL_KEYS
+HOME = os.path.expanduser("~")
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+SAVED = os.path.join(CONFIG, "ai-control-panel", "claude-code-before.json")
+LOCAL_CMD = os.path.join(HOME, ".local", "bin", "claude-local")
+VSCODE_SETTINGS = os.path.join(CONFIG, "Code", "User", "settings.json")
+VSCODE_ENV = "claudeCode.environmentVariables"
+MARK = "# Written by AI Control Panel"
 
 
-# ----------------------------------------------------------- Claude Code ----
+def local_env(url, model, context=CONTEXT_NEEDED):
+    """Claude Code assumes a 1M-token window for models it doesn't know; tell it
+    the window Ollama actually gives, so it compacts the chat in time."""
+    env = {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_API_KEY": "",
+           "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(int(context))}
+    env.update({k: model for k in MODEL_KEYS})
+    return env
 
-def _read_settings():
+
+def _read_json(path):
     try:
-        with open(CLAUDE_SETTINGS) as f:
+        with open(path) as f:
             return json.load(f)
     except FileNotFoundError:
         return {}
 
 
-def _write_settings(d):
-    os.makedirs(os.path.dirname(CLAUDE_SETTINGS), exist_ok=True)
-    tmp = CLAUDE_SETTINGS + ".ai-control-panel.tmp"
+def _write_json(path, d):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".ai-control-panel.tmp"
     with open(tmp, "w") as f:
-        json.dump(d, f, indent=2)
+        json.dump(d, f, indent=4 if path == VSCODE_SETTINGS else 2)
         f.write("\n")
-    if os.path.exists(CLAUDE_SETTINGS):
-        shutil.copymode(CLAUDE_SETTINGS, tmp)
-    os.replace(tmp, CLAUDE_SETTINGS)
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+# ----------------------------------------------------------- Claude Code ----
+
+def _terminal():
+    """The claude-local command's settings, or None if the panel didn't write one."""
+    try:
+        with open(LOCAL_CMD) as f:
+            text = f.read()
+    except OSError:
+        return None
+    if MARK not in text:
+        return None
+    env = {}
+    for line in text.splitlines():
+        if line.startswith("export ") and "=" in line:
+            k, v = line[7:].split("=", 1)
+            env[k] = (shlex.split(v) or [""])[0]
+    return {"url": env.get("ANTHROPIC_BASE_URL"), "model": env.get("ANTHROPIC_MODEL")}
+
+
+def _vscode_env():
+    """(list, error): the Claude Code extension's environment variables setting."""
+    try:
+        return list(_read_json(VSCODE_SETTINGS).get(VSCODE_ENV) or []), None
+    except ValueError:
+        return [], "VS Code's settings file has comments or isn't plain JSON"
 
 
 def claude_code():
-    """{"mode": "claude"|"local", "url", "model", "installed": {...}}."""
-    try:
-        env = _read_settings().get("env") or {}
-    except ValueError:
-        return {"mode": "claude", "error": f"{CLAUDE_SETTINGS} isn't valid JSON"}
-    local = bool(env.get("ANTHROPIC_BASE_URL")) and env.get("ANTHROPIC_AUTH_TOKEN") == "ollama"
-    return {"mode": "local" if local else "claude", "url": env.get("ANTHROPIC_BASE_URL"),
-            "model": env.get("ANTHROPIC_MODEL"),
-            "other_url": None if local else env.get("ANTHROPIC_BASE_URL"),
-            "cli": shutil.which("claude") is not None,
-            "desktop": shutil.which("claude-desktop") is not None}
+    """{"mode": "claude"|"local", "url", "model", "terminal", "vscode", "cli", "error"}."""
+    term = _terminal()
+    venv, err = _vscode_env()
+    v = {e.get("name"): e.get("value") for e in venv if isinstance(e, dict)}
+    vs = v.get("ANTHROPIC_AUTH_TOKEN") == "ollama" and v.get("ANTHROPIC_BASE_URL")
+    cur = term or ({"url": v.get("ANTHROPIC_BASE_URL"), "model": v.get("ANTHROPIC_MODEL")} if vs else {})
+    return {"mode": "local" if (term or vs) else "claude", "url": cur.get("url"),
+            "model": cur.get("model"), "terminal": bool(term), "vscode": bool(vs),
+            "cli": shutil.which("claude") is not None or os.path.exists(os.path.join(HOME, ".local/bin/claude")),
+            "error": err}
 
 
-def set_claude_code_local(url, model):
-    d = _read_settings()
-    env = d.setdefault("env", {})
-    if not os.path.exists(SAVED):
-        # Keep what was there before, to put it back when switching to Claude.
-        os.makedirs(os.path.dirname(SAVED), exist_ok=True)
-        with open(SAVED, "w") as f:
-            json.dump({k: env[k] for k in LOCAL_KEYS if k in env}, f)
-    env.update({"ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_API_KEY": ""})
-    for k in MODEL_KEYS:
-        env[k] = model
-    _write_settings(d)
+def set_claude_code_local(url, model, context=CONTEXT_NEEDED):
+    """Write the claude-local command and point VS Code's extension at Ollama.
+    url and model are checked by the caller (servers / Ollama's own names)."""
+    migrate()
+    env = local_env(url, model, context)
+    lines = ["#!/bin/sh", f"{MARK}: Claude Code on a local model.",
+             "# `claude` keeps using your Claude subscription. Switch back in the panel to remove this."]
+    lines += [f"export {k}={shlex.quote(v)}" for k, v in env.items()]
+    lines += ['CLAUDE=$(command -v claude || echo "$HOME/.local/bin/claude")',
+              '[ -x "$CLAUDE" ] || { echo "Claude Code isn\'t installed: curl -fsSL https://claude.ai/install.sh | bash" >&2; exit 1; }',
+              'exec "$CLAUDE" "$@"', ""]
+    os.makedirs(os.path.dirname(LOCAL_CMD), exist_ok=True)
+    with open(LOCAL_CMD + ".tmp", "w") as f:
+        f.write("\n".join(lines))
+    os.chmod(LOCAL_CMD + ".tmp", 0o755)
+    os.replace(LOCAL_CMD + ".tmp", LOCAL_CMD)
+
+    if os.path.isdir(os.path.dirname(VSCODE_SETTINGS)):
+        try:
+            d = _read_json(VSCODE_SETTINGS)
+        except ValueError:
+            raise RuntimeError("claude-local is ready, but VS Code's settings file has comments, so "
+                               "the panel left it alone. To use the local model in VS Code, add the "
+                               "variables from ~/.local/bin/claude-local to Claude Code's "
+                               "Environment Variables setting.")
+        keep = [e for e in d.get(VSCODE_ENV) or [] if not (isinstance(e, dict) and e.get("name") in LOCAL_KEYS)]
+        d[VSCODE_ENV] = keep + [{"name": k, "value": v} for k, v in env.items()]
+        _write_json(VSCODE_SETTINGS, d)
 
 
 def set_claude_code_claude():
-    d = _read_settings()
+    migrate()
+    if _terminal() is not None:
+        os.remove(LOCAL_CMD)
+    try:
+        d = _read_json(VSCODE_SETTINGS)
+    except ValueError:
+        return
+    if VSCODE_ENV in d:
+        keep = [e for e in d[VSCODE_ENV] if not (isinstance(e, dict) and e.get("name") in LOCAL_KEYS)]
+        if keep:
+            d[VSCODE_ENV] = keep
+        else:
+            d.pop(VSCODE_ENV)
+        _write_json(VSCODE_SETTINGS, d)
+
+
+def migrate(context=None):
+    """Undo what earlier versions of the panel put in ~/.claude/settings.json
+    (Claude Desktop's Code tab reads it too), restoring any values from before.
+    With context, carry the local model over to claude-local and VS Code.
+    Returns True if it changed anything."""
+    try:
+        d = _read_json(CLAUDE_SETTINGS)
+    except ValueError:
+        return False
     env = d.get("env") or {}
+    if env.get("ANTHROPIC_AUTH_TOKEN") != "ollama":
+        return False
+    url, model = env.get("ANTHROPIC_BASE_URL"), env.get("ANTHROPIC_MODEL")
     for k in LOCAL_KEYS:
         env.pop(k, None)
     try:
@@ -98,7 +182,13 @@ def set_claude_code_claude():
         d["env"] = env
     else:
         d.pop("env", None)
-    _write_settings(d)
+    _write_json(CLAUDE_SETTINGS, d)
+    if context and url and model:
+        try:
+            set_claude_code_local(url, model, context)
+        except RuntimeError:
+            pass        # claude-local is there; VS Code's settings have comments
+    return True
 
 
 # -------------------------------------------------------- Claude Desktop ----

@@ -49,8 +49,9 @@ class CodingPage:
         # ---- Claude Code
         g = Adw.PreferencesGroup(
             title="Claude Code",
-            description="The claude command, its VS Code extension, and the Code tab in Claude "
-                        "Desktop. Applies to sessions started after you switch.")
+            description="In the terminal and in VS Code. Local model adds a claude-local "
+                        "command, so claude itself keeps using Claude. Claude Desktop's Code tab "
+                        "always uses Claude.")
         row = Adw.ActionRow(title="Model from")
         self.cc_toggle = _toggle(self._on_cc)
         row.add_suffix(self.cc_toggle)
@@ -67,8 +68,8 @@ class CodingPage:
         # ---- Claude Desktop
         g = Adw.PreferencesGroup(
             title="Claude Desktop",
-            description="Its Code tab follows the Claude Code switch above. Chats and Cowork "
-                        "always use your Claude account: Claude Desktop runs only Claude models.")
+            description="Chats, Cowork and Code always use your Claude account: Claude Desktop "
+                        "runs only Claude models, and its Code tab picks Anthropic's servers itself.")
         self.cd_note = Adw.ActionRow(subtitle="")
         self.cd_note.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
         g.add(self.cd_note)
@@ -139,6 +140,12 @@ class CodingPage:
         i = self.cc_model.get_selected()
         return self.models[i] if 0 <= i < len(self.models) else None
 
+    def _context(self):
+        """The context window to tell Claude Code: Ollama's setting on this
+        computer, or what coding tools need (also what to set on another one)."""
+        v = getattr(self, "_ctx_value", None)
+        return int(v) if v and v.isdigit() else coding.CONTEXT_NEEDED
+
     # ------------------------------------------------------------ refresh ----
 
     def on_show(self):
@@ -156,7 +163,8 @@ class CodingPage:
                 r = subprocess.run(["sudo", "-n", BACKEND, "ollama-context-get"], capture_output=True,
                                    text=True, timeout=10)
                 ctx = r.stdout.strip() or "default"
-            return {"models": coding.coding_models(names), "reachable": reachable,
+            migrated = coding.migrate(int(ctx) if ctx and ctx.isdigit() else coding.CONTEXT_NEEDED)
+            return {"models": coding.coding_models(names), "reachable": reachable, "migrated": migrated,
                     "cc": coding.claude_code(), "cd": coding.claude_desktop(),
                     "vs": coding.vscode(), "ctx": ctx}
         run_async(read, self._show)
@@ -167,6 +175,8 @@ class CodingPage:
             return
         self.models = d["models"]
         where = self._where()
+        if d["migrated"]:
+            self.win.toast("Claude Code's local model now runs as claude-local and in VS Code, not in Claude Desktop")
         cc, cd, vs = d["cc"], d["cd"], d["vs"]
 
         # model list
@@ -181,26 +191,28 @@ class CodingPage:
 
         # Claude Code
         _set(self.cc_toggle, cc["mode"])
-        self.cc_toggle.set_sensitive(not cc.get("error"))
-        if cc.get("error"):
-            note = f"Can't change it: {cc['error']}."
-        elif cc["mode"] == "local":
-            note = f"Uses {cc.get('model')} at {cc.get('url')}. Free; nothing goes to Anthropic."
-            if cc.get("url", "").rstrip("/") != self._url().rstrip("/"):
+        if cc["mode"] == "local":
+            m = cc.get("model")
+            parts = []
+            if cc["terminal"]:
+                parts.append(f"In the terminal, run claude-local to use {m}; claude keeps using Claude.")
+            if cc["vscode"]:
+                parts.append(f"In VS Code, new Claude Code sessions use {m}.")
+            note = " ".join(parts) + " Free; nothing goes to Anthropic."
+            if (cc.get("url") or "").rstrip("/") != self._url().rstrip("/"):
                 note += f" That isn't the model server picked in Services ({self._url()}); switch " \
                         "to Claude and back to update it."
-        elif cc.get("other_url"):
-            note = f"Its settings point it at {cc['other_url']}, set outside this panel."
         else:
             note = "Uses Claude with your subscription."
+        if cc.get("error"):
+            note += f" {cc['error']}, so the panel won't change it."
+        if not cc.get("cli"):
+            note += " The claude command isn't installed: curl -fsSL https://claude.ai/install.sh | bash"
         self.cc_note.set_subtitle(note)
 
         # Claude Desktop
         if not cd["installed"]:
             self.cd_note.set_subtitle("Claude Desktop isn't installed (Apps).")
-        elif cc["mode"] == "local":
-            self.cd_note.set_subtitle("New sessions in the Code tab use the local model. If one "
-                                      "still uses Claude, restart Claude Desktop.")
         else:
             self.cd_note.set_subtitle("Every tab uses your Claude account.")
         running = cd["running"]
@@ -255,12 +267,12 @@ class CodingPage:
             url = self._url()
 
             def go():
-                run_async(lambda: coding.set_claude_code_local(url, model), self._done("Couldn't switch Claude Code"))
+                run_async(lambda: coding.set_claude_code_local(url, model, self._context()), self._done("Couldn't switch Claude Code"))
             self.win.confirm(
                 "Use a local model in Claude Code?",
-                f"Claude Code will use {model} from Ollama on {self._where()} instead of Claude, in "
-                "the terminal, VS Code and Claude Desktop's Code tab. It's free, but much less "
-                "capable: expect more mistakes on larger tasks. Sessions already open keep Claude.",
+                f"The claude-local command and new Claude Code sessions in VS Code will use {model} "
+                f"from Ollama on {self._where()}. The claude command and Claude Desktop keep using "
+                "Claude. It's free, but much less capable: expect more mistakes on larger tasks.",
                 "Use Local Model", go, cancel=self.refresh)
         else:
             run_async(coding.set_claude_code_claude, self._done("Couldn't switch Claude Code"))
@@ -270,7 +282,7 @@ class CodingPage:
             return
         model = self._chosen_model()
         if model:
-            run_async(lambda: coding.set_claude_code_local(self._url(), model), self._done("Couldn't switch Claude Code"))
+            run_async(lambda: coding.set_claude_code_local(self._url(), model, self._context()), self._done("Couldn't switch Claude Code"))
 
     RESTART_WARNING = ("Claude Desktop closes and opens again. Let running chats, Cowork tasks and "
                        "Code sessions finish first: a reply or task that's still running stops, "
@@ -303,8 +315,18 @@ class CodingPage:
             "Change the context length?",
             "Ollama restarts, which stops any chat that's answering right now.",
             "Change", lambda: self.win.exec_backend(["ollama-context", value], "Changing context length",
-                                                    then=self.refresh),
+                                                    then=lambda: self._ctx_changed(value)),
             cancel=self.refresh)
+
+    def _ctx_changed(self, value):
+        """Keep Claude Code's idea of the window in step with Ollama's."""
+        self._ctx_value = value
+        model = self._chosen_model()
+        if self.cc_toggle.get_active_name() == "local" and model:
+            run_async(lambda: coding.set_claude_code_local(self._url(), model, self._context()),
+                      self._done("Couldn't update Claude Code", ok="Updated claude-local"))
+        else:
+            self.refresh()
 
     def _install(self, ext, name):
         self.win.toast(f"Installing the {name} extension…")
