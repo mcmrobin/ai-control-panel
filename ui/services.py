@@ -1,8 +1,9 @@
 """Services: start/stop Docker, Ollama and Open WebUI, and who can reach them."""
 import webbrowser
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gdk, Gtk
 
+import hardware
 from ui.common import button, label
 
 
@@ -17,6 +18,7 @@ class ServicesPage:
         self._updating = False  # set while showing backend state, so toggles don't fire
         self.status = {}
         self.net = {}
+        self.net_rows = {}   # key -> (row, port, copy button)
 
         self._service("docker", "Docker Engine", "Runs Open WebUI. Its volumes are kept when stopped.",
                       "docker-start", "docker-stop")
@@ -50,9 +52,13 @@ class ServicesPage:
         self.status[key] = st
         if net:
             action, port = net
-            nrow = Adw.ActionRow(title="Reachable from",
-                                 subtitle=f"This laptop only (127.0.0.1:{port}), or any device "
-                                          f"on your network (0.0.0.0:{port})")
+            nrow = Adw.ActionRow(title="Reachable from", subtitle="Checking…")
+            nrow.set_subtitle_selectable(True)
+            copy = button("", lambda k=key: self._copy(k), ("flat",), icon="edit-copy-symbolic",
+                          tooltip="Copy the address other devices use")
+            copy.set_visible(False)
+            nrow.add_suffix(copy)
+            self.net_rows[key] = (nrow, port, copy)
             tg = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
             tg.add(Adw.Toggle(name="local", label="Laptop"))
             tg.add(Adw.Toggle(name="network", label="Network"))
@@ -115,6 +121,27 @@ class ServicesPage:
                     "Open WebUI can't reach Ollama at " + (", ".join(models) or "any address") +
                     ", so it shows no models.", "bad", True)
 
+    def _address(self, key):
+        port = self.net_rows[key][1]
+        return f"http://{hardware.local_ip()}:{port}"
+
+    def _copy(self, key):
+        Gdk.Display.get_default().get_clipboard().set(self._address(key))
+        self.win.toast(f"Copied {self._address(key)}")
+
+    def _show_reach(self, key, mode):
+        row, port, copy = self.net_rows[key]
+        ip = hardware.local_ip()
+        offline = ip.startswith("127.")
+        if mode == "network":
+            row.set_subtitle(f"Any device on your network: {self._address(key)}" if not offline else
+                             f"Any device on your network, once this laptop is connected "
+                             f"(listening on 0.0.0.0:{port})")
+        else:
+            row.set_subtitle(f"This laptop only: http://localhost:{port}. Switch to Network to use "
+                             f"it from other devices" + ("" if offline else f" at {ip}:{port}") + ".")
+        copy.set_visible(mode == "network" and not offline)
+
     def _on_net(self, tg, _pspec, action, title):
         if self._updating:
             return
@@ -137,11 +164,14 @@ class ServicesPage:
             show("docker", "Running" if docker_on else "Stopped", docker_on)
             show("ollama", "Running" if s["ollama"] == "active" else "Stopped", s["ollama"] == "active")
             self.net["ollama"].set_active_name(s["ollama_net"])
+            self._show_reach("ollama", s["ollama_net"])
             if not docker_on:
                 show("webui", "Docker is off", False)
+                self._show_reach("webui", s["webui_net"])
             else:
                 up = s["webui"] == "running"
                 show("webui", "Running" if up else ("Not installed" if s["webui"] == "missing" else "Stopped"), up)
                 self.net["webui"].set_active_name(s["webui_net"])
+                self._show_reach("webui", s["webui_net"])
         finally:
             self._updating = False
