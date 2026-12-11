@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local AI Control Panel: run local models and set up a development laptop.
+"""AI Control Panel: run local models and set up a development laptop.
 
 GTK 4 + libadwaita (python3-gi, gir1.2-adw-1 from Ubuntu's archive). The
 pages live in ui/; hardware.py, catalog.py and versions.py do the reading.

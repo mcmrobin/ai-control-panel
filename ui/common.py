@@ -16,7 +16,7 @@ BACKEND = os.path.join(REPO, "ai_backend.sh")
 USER_ACTIONS = os.path.join(REPO, "user_actions.sh")
 
 # One name everywhere: window title, sidebar and launcher.
-APP_TITLE = "Local AI Control Panel"
+APP_TITLE = "AI Control Panel"
 # Must match the .desktop file's name (packaging/install-desktop.sh) so the
 # dock shows the launcher's icon for the window. Also makes the app single
 # instance: launching it again brings the open window to the front.

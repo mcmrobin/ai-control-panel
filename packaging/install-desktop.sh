@@ -20,7 +20,7 @@ exec python3 "$APP_DIR/app.py" "\$@"
 WRAPPER
 
 NEW_ENTRY="[Desktop Entry]
-Name=Local AI Control Panel
+Name=AI Control Panel
 Comment=Run local AI models and set up a development laptop
 Exec=$BIN
 Icon=utilities-system-monitor
@@ -38,4 +38,4 @@ if [ "$(cat "$DESKTOP_FILE" 2>/dev/null)" != "$NEW_ENTRY" ]; then
 fi
 
 update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
-echo "Installed launcher: Local AI Control Panel -> $APP_DIR"
+echo "Installed launcher: AI Control Panel -> $APP_DIR"
