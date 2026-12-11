@@ -1,18 +1,18 @@
 # AI Control Panel
 
-**Never get stuck at your Claude limit: switch Claude Code and VS Code to a free model on your own hardware, with one click.**
+**Never get stuck at your Claude limit: keep coding in VS Code with a free model on your own hardware.**
 
-Claude is what you want doing the real work, but a subscription has usage limits, and some days you hit them halfway through a task. AI Control Panel lets you keep going: flip a switch and Claude Code can use a model running on your own hardware instead, for free, privately, and even offline. In the terminal, `claude-local` runs it on the local model while `claude` stays on your subscription; in VS Code, the Claude Code extension switches over. Your projects and history stay where they are. Flip it back when your limit resets.
+Claude is what you want doing the real work, but a subscription has usage limits, and some days you hit them halfway through a task. AI Control Panel lets you keep going: it puts a model running on your own hardware into VS Code's chat, next to the models you already use, through Ollama's extension. When you hit your limit, pick the local model and carry on, for free, privately, and even offline. There's nothing to switch back: Claude Code and Claude Desktop stay on your subscription, ready when your limit resets.
 
 A local model is a stand-in, not a replacement: it's far less capable than Claude. So the panel also does everything needed to make that stand-in as good as your hardware allows. It works out which models your computer can run, downloads them, runs Ollama and Open WebUI, and can use a bigger computer's models over your network. It runs on Ubuntu, so even an old laptop can keep you working.
 
-![Coding Tools: switch Claude Code between Claude and a local model](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/coding.png)
+![Coding Tools: VS Code's chat with your local models, through Ollama's extension](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/coding.png)
 
 ## Contents
 
 - [What it does](#what-it-does)
 - [A tour of the panel](#a-tour-of-the-panel)
-  - [Coding Tools: Claude or a local model](#coding-tools-claude-or-a-local-model)
+  - [Coding Tools: keep coding in VS Code](#coding-tools-keep-coding-in-vs-code)
   - [Models: pick one that runs well](#models-pick-one-that-runs-well)
   - [This Machine: what your hardware can run](#this-machine-what-your-hardware-can-run)
   - [Services: run Ollama and Open WebUI](#services-run-ollama-and-open-webui)
@@ -21,7 +21,7 @@ A local model is a stand-in, not a replacement: it's far less capable than Claud
   - [Software: AI Stack, Apps and Dev Tools](#software-ai-stack-apps-and-dev-tools)
 - [Setup](#setup)
 - [Technical details](#technical-details)
-  - [What the coding-tool switches change](#what-the-coding-tool-switches-change)
+  - [Coding Tools in detail](#coding-tools-in-detail)
   - [How models are rated](#how-models-are-rated)
   - [Services and connections](#services-and-connections)
   - [Where spending comes from](#where-spending-comes-from)
@@ -33,7 +33,7 @@ A local model is a stand-in, not a replacement: it's far less capable than Claud
 
 ## What it does
 
-- **Keep working past your Claude limit:** switch Claude Code (in the terminal and VS Code) between your Claude subscription and a local model, and back again. VS Code's own chat can use your local models too, and Open WebUI gives you a chat app on them.
+- **Keep working past your Claude limit:** add your local models to VS Code's chat with one click (Ollama's extension, or GitHub Copilot Chat), and pick one when Claude runs out. Open WebUI gives you a chat app on them too.
 - **Use a bigger computer's models:** find computers on your network that share Ollama, and use their models from this one.
 - **Find a model your hardware can run:** the panel reads the processor, memory, graphics card and disk, and rates every model in Ollama's library as fast, runs, slow or too big for this machine. Download or delete models with one click.
 - **Run local models:** install and control **Ollama** (runs the models) and **Open WebUI** (a ChatGPT-style chat in your browser), with a live check that the two are connected and a one-click fix when they aren't.
@@ -45,21 +45,20 @@ A local model is a stand-in, not a replacement: it's far less capable than Claud
 
 The sidebar has **This Machine**, **Services**, **Models**, **Coding Tools** and **Spending**, then the software pages: **AI Stack**, **Apps** and **Dev Tools**. The window resizes, and in a narrow window the sidebar folds away.
 
-### Coding Tools: Claude or a local model
+### Coding Tools: keep coding in VS Code
 
-Claude Code has a **Claude / Local model** switch:
-
-- **Claude** uses your Claude subscription. It counts toward your plan's usage limits, with nothing extra to pay.
-- **Local model** uses a model from your model server (this computer's Ollama, or another computer's). It's free and private, and works offline, but it's much less capable than Claude, and slow without a strong graphics card.
+Claude Code and Claude Desktop use your Claude subscription. When you reach its limit, VS Code's chat can carry on with a model from your model server (this computer's Ollama, or another computer's). It's free and private, and works offline, but it's much less capable than Claude, and slow without a strong graphics card.
 
 On the page:
 
-- **Claude Code:** **Local model** adds a `claude-local` command for the terminal and switches the Claude Code extension in VS Code; `claude` itself keeps using your subscription, so you can run both side by side. Pick the local model next to the switch; a coding model such as Qwen Coder works best. It applies to sessions you start afterwards. If the `claude` command isn't installed yet, the page shows how to install it.
-- **Claude Desktop:** always uses your Claude account, in chats, Cowork and the Code tab: it runs only Claude models, and its Code tab connects to Anthropic itself. For chat on a local model, use Open WebUI (Services). **Restart Claude Desktop** closes and reopens it, after a warning to let running chats and tasks finish first.
-- **VS Code:** the Claude Code extension follows the Claude Code switch. **Install** adds Ollama's extension, which puts your local models in VS Code's own chat; GitHub Copilot Chat can use them too, without a paid plan.
+- **Ollama extension:** **Install** adds [Ollama's extension](https://docs.ollama.com/integrations/vscode), which puts your local models in the model picker of VS Code's chat, next to the others. Pick one to work for free; pick another model to go back. Nothing to switch in the panel.
+- **GitHub Copilot Chat:** can use your Ollama models too, without a paid plan. The page shows the steps and copies the model server's address.
+- **Models on your model server:** what you can pick from. Bigger models handle code and tools much better, if they run well on your hardware (see Models).
 - **Context Length:** how much text a model can keep in mind at once. Coding tools need at least 64k tokens, or they lose track of files; more uses more memory.
 
-A typical day: work with Claude; when you hit your limit, switch Claude Code to **Local model** and carry on with smaller tasks in `claude-local` or VS Code; switch back when the limit resets.
+A typical day: work with Claude; when you hit your limit, open VS Code's chat, pick a local model and carry on with smaller tasks; go back to Claude when the limit resets.
+
+Why not run Claude Code itself on a local model? It can be done (Ollama offers an Anthropic-compatible API), but Claude Code works through tool calls, and small local models often write a tool call out as text instead of making it, so nothing happens. Claude Desktop's third-party mode accepts only Claude models. VS Code's chat, built for many models, copes much better.
 
 ### Models: pick one that runs well
 
@@ -141,18 +140,17 @@ On a fresh Ubuntu 26.04 or newer (it has the libadwaita version the panel needs)
    `echo "$USER ALL=(ALL) NOPASSWD: $PWD/ai_backend.sh" | sudo tee /etc/sudoers.d/ai-control-panel && sudo chmod 0440 /etc/sudoers.d/ai-control-panel`
 4. Add it to the app menu and dock with `./packaging/install-desktop.sh` (re-run it after moving the folder), then launch **AI Control Panel**. You can also run `python3 app.py` directly.
 5. Click **Install** on anything missing. A good order is the **AI Stack** page top to bottom (Docker Engine, Ollama, Open WebUI), then whatever you need from **Apps** and **Dev Tools**.
-6. Check **This Machine**, pick a model marked **Fast** in **Models** (a coding model if you want it for Claude Code), download it, and try it in Open WebUI at <http://localhost:3000>.
-7. In **Coding Tools**, set **Context Length** to 64k, then switch Claude Code to **Local model** whenever you run out of Claude, and run `claude-local` (or use VS Code).
+6. Check **This Machine**, pick a model marked **Fast** in **Models**, download it, and try it in Open WebUI at <http://localhost:3000>.
+7. In **Coding Tools**, set **Context Length** to 64k and install Ollama's extension. Whenever you run out of Claude, pick a local model in VS Code's chat.
 
 See [Security](#security) for what the sudoers rule allows.
 
 ## Technical details
 
-### What the coding-tool switches change
+### Coding Tools in detail
 
-- **Claude Code:** local mode leaves `~/.claude/settings.json` alone, because Claude Desktop's Code tab reads it too (and connects to Anthropic regardless). It puts the settings Ollama documents for its [Anthropic-compatible API](https://docs.ollama.com/integrations/claude-code) only where they're used: in `~/.local/bin/claude-local`, a short script that sets them and runs `claude`, and in VS Code's `claudeCode.environmentVariables` setting. They are `ANTHROPIC_BASE_URL` (the model server), `ANTHROPIC_AUTH_TOKEN=ollama`, an empty `ANTHROPIC_API_KEY`, the chosen model in `ANTHROPIC_MODEL`, the default Opus, Sonnet and Haiku model settings and `CLAUDE_CODE_SUBAGENT_MODEL`, plus `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to Ollama's context length (Claude Code otherwise assumes a 1M-token window for models it doesn't know). Changing the context length updates them. Switching back deletes the script and removes exactly those variables from VS Code's settings. If VS Code's settings file has comments, the panel leaves it alone and says so.
-- **Claude Desktop:** its chats and Cowork can't use a local model. Its [third-party mode](https://claude.com/docs/third-party/claude-desktop/gateway) accepts only models it can tell are Claude, and drops any other name from the model list, so the panel doesn't offer it. **Restart Claude Desktop** sends it the same signal as quitting it (so it runs its usual clean-up), waits for it to close, and opens it again.
-- **VS Code:** **Install** runs `code --install-extension Ollama.ollama` ([Ollama's extension](https://docs.ollama.com/integrations/vscode)), which finds Ollama on this computer. For a model server on another computer, use GitHub Copilot Chat: model picker, then Manage Models, then Ollama, with the server's address.
+- The panel changes no settings of Claude Code, Claude Desktop or VS Code. Your local models reach VS Code through its extensions.
+- **Ollama extension:** **Install** runs `code --install-extension Ollama.ollama` ([Ollama's extension](https://docs.ollama.com/integrations/vscode)), which finds Ollama on this computer. For a model server on another computer, use GitHub Copilot Chat: model picker, then Manage Models, then Ollama, with the server's address.
 - **Context Length** sets `OLLAMA_CONTEXT_LENGTH` in Ollama's systemd override, for every model on this computer's Ollama, and restarts Ollama. Coding tools need 64k tokens or more; more uses more memory.
 
 ### How models are rated
@@ -251,7 +249,7 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 - `hardware.py`: reads the processor, memory, graphics cards, the GPUs Ollama uses, and free disk. Run it on its own to print them.
 - `catalog.py`: reads Ollama's library, rates each model for this machine, and downloads and deletes models through Ollama's API. Run it on its own to print the top of the list.
 - `servers.py`: which Ollama and Open WebUI the panel uses, network discovery, and Open WebUI sign-in. Run it on its own to search the network and print what it finds.
-- `coding.py`: reads and switches where Claude Code and VS Code get their model, and restarts Claude Desktop.
+- `coding.py`: checks VS Code and its extensions, installs Ollama's extension, and opens VS Code.
 - `finance.py`: reads AWS costs, forecasts, budgets and billing alarms through the AWS CLI, Google Cloud costs and budgets through `bq` and `gcloud`, and Claude plan and API costs. Changes nothing in your accounts. Run it on its own to print what it reads.
 - `versions.py`: reads installed and latest versions and the auto-update status. Runs as your user and changes nothing.
 - `ai_backend.sh`: privileged helper for `systemctl`, `docker` and `apt`. It only runs a fixed set of actions, and checks every address and model name it's given.

@@ -39,7 +39,7 @@ class MachinePage:
             description="Model sizes are the download size of a 4-bit build, the default "
                         "Ollama pulls. Memory also has to hold the conversation, so a model "
                         "needs a little more than its download size.")
-        browse = button("Browse models", lambda: win.show_page("models"), ("suggested-action", "pill"))
+        browse = button("Browse Models", lambda: win.show_page("models"), ("flat",))
         self.fit_group.set_header_suffix(browse)
         self.page.add(self.fit_group)
 
