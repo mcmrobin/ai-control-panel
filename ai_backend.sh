@@ -74,22 +74,30 @@ valid_url() {
   [[ "$1" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]
 }
 
-# Ollama's systemd override: who can reach it (OLLAMA_HOST) and the context
-# length its models get (OLLAMA_CONTEXT_LENGTH; empty = Ollama's default).
+# Ollama's systemd override: who can reach it (OLLAMA_HOST), the context
+# length its models get (OLLAMA_CONTEXT_LENGTH; empty = Ollama's default) and
+# the memory saver: flash attention plus an 8-bit context cache
+# (OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0), which roughly halves
+# the memory a long context needs. The cache type only works with flash attention.
 OLLAMA_OVERRIDE=/etc/systemd/system/ollama.service.d/override.conf
 ollama_setting() {   # ollama_setting NAME -> current value or empty
   grep -oP "(?<=Environment=\"$1=)[^\"]*" "$OLLAMA_OVERRIDE" 2>/dev/null || true
 }
-write_ollama_override() {   # write_ollama_override HOST CONTEXT
+write_ollama_override() {   # write_ollama_override HOST CONTEXT KV_CACHE_TYPE
   mkdir -p "$(dirname "$OLLAMA_OVERRIDE")"
   {
     echo "[Service]"
     echo "Environment=\"OLLAMA_HOST=$1\""
     [ -n "$2" ] && echo "Environment=\"OLLAMA_CONTEXT_LENGTH=$2\""
+    if [ -n "$3" ]; then
+      echo "Environment=\"OLLAMA_FLASH_ATTENTION=1\""
+      echo "Environment=\"OLLAMA_KV_CACHE_TYPE=$3\""
+    fi
   } > "$OLLAMA_OVERRIDE"
   systemctl daemon-reload
   if systemctl is-active --quiet ollama; then systemctl restart ollama; fi
 }
+current_host() { local h; h="$(ollama_setting OLLAMA_HOST)"; echo "${h:-127.0.0.1:11434}"; }
 
 
 setup_claude_repo() {
@@ -268,7 +276,7 @@ case "$ACTION" in
     ;;
   ollama-net)
     if [ "$MODE" = "network" ]; then HOST_VAL="0.0.0.0:11434"; else HOST_VAL="127.0.0.1:11434"; fi
-    write_ollama_override "$HOST_VAL" "$(ollama_setting OLLAMA_CONTEXT_LENGTH)"
+    write_ollama_override "$HOST_VAL" "$(ollama_setting OLLAMA_CONTEXT_LENGTH)" "$(ollama_setting OLLAMA_KV_CACHE_TYPE)"
     ;;
   ollama-context)
     # Context length for every model Ollama runs: default, or 8k to 128k tokens.
@@ -277,8 +285,16 @@ case "$ACTION" in
       8192|16384|32768|65536|131072) CTX="$MODE" ;;
       *) echo "Context length not allowed: $MODE" >&2; exit 1 ;;
     esac
-    HOST_VAL="$(ollama_setting OLLAMA_HOST)"
-    write_ollama_override "${HOST_VAL:-127.0.0.1:11434}" "$CTX"
+    write_ollama_override "$(current_host)" "$CTX" "$(ollama_setting OLLAMA_KV_CACHE_TYPE)"
+    ;;
+  ollama-memory-saver)
+    # on: flash attention and an 8-bit context cache; off: Ollama's defaults.
+    case "$MODE" in
+      on) KV="q8_0" ;;
+      off) KV="" ;;
+      *) echo "Expected on or off: $MODE" >&2; exit 1 ;;
+    esac
+    write_ollama_override "$(current_host)" "$(ollama_setting OLLAMA_CONTEXT_LENGTH)" "$KV"
     ;;
   ollama-context-get)
     ollama_setting OLLAMA_CONTEXT_LENGTH

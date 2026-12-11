@@ -54,7 +54,8 @@ On the page:
 - **Ollama extension:** **Install** adds [Ollama's extension](https://docs.ollama.com/integrations/vscode), which puts your local models in the model picker of VS Code's chat, next to the others. Pick one to work for free; pick another model to go back. Nothing to switch in the panel.
 - **GitHub Copilot Chat:** can use your Ollama models too, without a paid plan. The page shows the steps and copies the model server's address.
 - **Models on your model server:** what you can pick from. Bigger models handle code and tools much better, if they run well on your hardware (see Models).
-- **Context Length:** how much text a model can keep in mind at once. Coding tools need at least 64k tokens, or they lose track of files; more uses more memory.
+- **Context Length:** how much text a model can keep in mind at once. Coding tools need at least 64k tokens, or they lose track of files (VS Code's Ollama extension warns when it gets less). More uses more memory, and **Memory saver** roughly halves what the context takes, with almost no loss in quality.
+- **Your Models with This Context:** each downloaded model's badge with that context and memory saver, with how much memory it needs and how much of it is the context. Models of the same size can differ a lot, and some can't take 64k at all (Qwen2.5-Coder stops at 32k).
 
 A typical day: work with Claude; when you hit your limit, open VS Code's chat, pick a local model and carry on with smaller tasks; go back to Claude when the limit resets.
 
@@ -152,12 +153,15 @@ See [Security](#security) for what the sudoers rule allows.
 - The panel changes no settings of Claude Code, Claude Desktop or VS Code. Your local models reach VS Code through its extensions.
 - **Ollama extension:** **Install** runs `code --install-extension Ollama.ollama` ([Ollama's extension](https://docs.ollama.com/integrations/vscode)), which finds Ollama on this computer. For a model server on another computer, use GitHub Copilot Chat: model picker, then Manage Models, then Ollama, with the server's address.
 - **Context Length** sets `OLLAMA_CONTEXT_LENGTH` in Ollama's systemd override, for every model on this computer's Ollama, and restarts Ollama. Coding tools need 64k tokens or more; more uses more memory.
+- **Memory saver** sets `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` in the same override (an 8-bit context cache, which needs flash attention), and restarts Ollama.
 
 ### How models are rated
 
 - Whether Ollama uses the graphics card is read from Ollama's own startup log, which lists the GPUs it found, so a card Ollama can't use doesn't count.
 - **Fast** fits entirely in graphics memory. **Runs** fits with up to about 5 GB more on the processor. **Slow** is the largest that fits in graphics plus system memory, keeping 4 GB for Ubuntu and your apps.
-- Sizes are the download size of the 4-bit build Ollama pulls by default; a model needs a little more memory than that to hold the conversation.
+- Size alone isn't enough: a model also needs memory for its context cache, and at the 64k coding tools need, that can be as much again as the model. How much depends on how it's built: Llama 3.1 8B needs 128 KB per token, Qwen2.5 7B 56 KB and Gemma 4 E2B 6 KB, because of fewer key/value heads, sliding-window or shared layers, or a compressed cache. Ratings are for 64k (or Ollama's context, if larger), never more than a model was trained for, and halved with the memory saver.
+- For downloaded models the panel reads those details from Ollama (`/api/show`) and works the cache out exactly; this matched the buffers Ollama logs to within a few percent (Llama 3.1 8B at 64k: 10.1 GB measured, 10.2 GB rated). Models in the library that aren't downloaded get an estimate from their size that leans high. `ollama ps` isn't used for this: it reports less when part of a model runs on the CPU.
+- Sizes are the download size of the 4-bit build Ollama pulls by default.
 - Mixture-of-experts models (names like `30b-a3b`) are rated by how much of them runs per word, so they rank better than their size suggests.
 - Ollama has no public catalog API, so the library is read from ollama.com's pages and cached for a day in `~/.cache/ai-control-panel` (exact sizes for a week). Exact sizes are fetched up front for the 80 most popular models; the rest show an estimate (marked ≈) until you open them.
 - Downloads and deletes go through Ollama's API, on this computer or the chosen model server, so they need no password. With a model server on another computer, the ratings are still for this computer's hardware.

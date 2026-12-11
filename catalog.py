@@ -207,10 +207,120 @@ def is_moe(tag):
     return bool(re.search(r"(?:^|-)a[\d.]+b(?:-|$)", tag)) or bool(re.match(r"\d+x", tag))
 
 
-def need_memory(size):
-    """Memory to run a model of this download size at Ollama's default
-    context: the weights plus the conversation cache and working buffers."""
-    return size * 1.05 + 0.5 * GB
+# Coding tools (VS Code's chat, Ollama's docs) need at least a 64k-token
+# context, so models are rated for that much.
+CODING_CONTEXT = 65536
+# Bytes per cached value for each context cache type (q8_0 and q4_0 store
+# 32 values in 34 and 18 bytes).
+KV_BYTES = {"f16": 2.0, "q8_0": 34 / 32, "q4_0": 18 / 32}
+
+
+def rated_context(hw):
+    """The context models are rated for: the one set for Ollama on this
+    computer, but never less than what coding tools need."""
+    return max((hw.get("ollama") or {}).get("context") or 0, CODING_CONTEXT)
+
+
+def kv_cache_type(hw):
+    """The context cache type Ollama uses here: a quantized cache only takes
+    effect with flash attention, which the panel turns on with it."""
+    o = hw.get("ollama") or {}
+    return o.get("kv_cache", "f16") if o.get("flash") is not False else "f16"
+
+
+def kv_from_info(info):
+    """Context memory of an installed model, from the metadata /api/show
+    returns: (bytes per token at f16, fixed bytes for sliding-window layers,
+    longest context it was trained for). None when the metadata is unusual.
+
+    Counts what makes long-context models cheap: few key/value heads, layers
+    that share another layer's cache, sliding-window layers (they keep a
+    fixed window, not the whole conversation), hybrid models where only every
+    n-th layer has attention, and compressed (MLA) caches.
+    """
+    arch = info.get("general.architecture")
+    if not arch:
+        return None
+    g = lambda k, d=None: info.get(f"{arch}.{k}", d)
+    layers = g("block_count")
+    heads = g("attention.head_count")
+    if not layers or not heads:
+        return None
+    max_ctx = g("context_length")
+    # A list gives each layer's count; models differ only in a few layers.
+    kv_heads = g("attention.head_count_kv", heads)
+    if isinstance(heads, list):
+        heads = max(heads) or 1
+    per_layer_heads = kv_heads if isinstance(kv_heads, list) else [kv_heads] * layers
+    emb = g("embedding_length", 0)
+    k_len = g("attention.key_length") or (emb // heads if emb else 128)
+    v_len = g("attention.value_length") or k_len
+
+    own = layers - (g("attention.shared_kv_layers") or 0)   # the rest reuse a cache
+    lora = g("attention.kv_lora_rank")
+    if lora:  # MLA: one compressed vector per token and layer
+        per_token = own * (lora + (g("rope.dimension_count") or 64)) * 2
+        return per_token, 0, max_ctx
+    attn = [i for i in range(own) if per_layer_heads[i % len(per_layer_heads)]]
+    interval = g("full_attention_interval")
+    if interval:  # hybrid: only every n-th layer has attention
+        attn = [i for i in attn if (i + 1) % interval == 0]
+    pattern = g("attention.sliding_window_pattern")
+    window = g("attention.sliding_window")
+    swa = set()
+    if window:
+        if isinstance(pattern, list):
+            swa = {i for i in attn if i < len(pattern) and pattern[i]}
+        elif isinstance(pattern, int) and pattern > 1:  # every n-th layer is global
+            swa = {i for i in attn if (i + 1) % pattern}
+    k_swa = g("attention.key_length_swa") or k_len
+    v_swa = g("attention.value_length_swa") or v_len
+    heads_at = lambda i: per_layer_heads[i % len(per_layer_heads)]
+    per_token = sum(heads_at(i) * (k_len + v_len) * 2 for i in attn if i not in swa)
+    fixed = sum(heads_at(i) * (k_swa + v_swa) * 2 * window for i in swa)
+    return per_token, fixed, max_ctx
+
+
+def kv_estimate(size):
+    """Bytes per token at f16 for a model we only know the download size of.
+    Measured on common models (Llama 3.1 8B: 128 KB, Qwen2.5 7B: 56 KB,
+    Llama 3 70B: 320 KB); this leans high so a model isn't rated too kindly.
+    Installed models use their real metadata instead."""
+    params = max(1e8, (size - 0.05 * GB) / 0.62)
+    return 128 * 1024 * (params / 8e9) ** 0.5
+
+
+def context_memory(size, hw, kv=None, max_ctx=None):
+    """(bytes the context cache needs here, tokens it holds). kv is
+    kv_from_info()'s (per token, fixed); None estimates it from the size.
+    Ollama never gives a model more context than it was trained for."""
+    ctx = rated_context(hw)
+    if max_ctx:
+        ctx = min(ctx, max_ctx)
+    per_token, fixed = kv if kv else (kv_estimate(size), 0)
+    scale = KV_BYTES.get(kv_cache_type(hw), 2.0) / 2
+    return (per_token * ctx + fixed) * scale, ctx
+
+
+def need_memory(size, ctx_bytes=0):
+    """Memory to run a model of this download size: the weights, the context
+    cache and working buffers. Checked against the buffers Ollama logs at a
+    64k context with the 8-bit cache: Llama 3.1 8B 10.1 GB (formula 10.2),
+    Qwen2.5-Coder 7B at its 32k limit 6.0 GB (6.4). (`ollama ps` reports less
+    when part of a model is on the CPU, so it isn't used for this.)"""
+    return size * 1.05 + ctx_bytes + 0.5 * GB
+
+
+def parse_context(text):
+    """"128K" -> 131072, "32K" -> 32768, "1M" -> 1048576; None if unreadable."""
+    m = re.fullmatch(r"([\d.]+)\s*([KM]?)", (text or "").strip(), re.I)
+    if not m:
+        return None
+    return int(float(m.group(1)) * {"": 1, "K": 1024, "M": 1024 ** 2}[m.group(2).upper()])
+
+
+def ktokens(n):
+    return f"{n // 1024}k" if n >= 1024 else str(n)
 
 
 # Fit levels, best first. The Models page shows these as badges.
@@ -223,27 +333,34 @@ FIT_LABELS = {
 }
 
 
-def fit(size, hw, moe=False):
-    """How a model of `size` bytes runs here: (level, one-line reason)."""
+def fit(size, hw, moe=False, kv=None, max_ctx=None):
+    """How a model of `size` bytes runs here with the context coding tools
+    need: (level, one-line reason). kv and max_ctx as for context_memory()."""
     if not size:
         return ("ok", "size unknown: open it to see exact sizes")
     b = hw["budget"]
-    need = need_memory(size)
+    ctx_bytes, ctx = context_memory(size, hw, kv, max_ctx)
+    need = need_memory(size, ctx_bytes)
+    short = (f"; it only handles {ktokens(max_ctx)} tokens, short of the "
+             f"{ktokens(CODING_CONTEXT)} coding tools need" if max_ctx and max_ctx < CODING_CONTEXT else "")
+    with_ctx = (f"{hardware.human(need)} with a {ktokens(ctx)} context "
+                f"({'' if kv else '≈'}{hardware.human(ctx_bytes)} of it for the context)")
     if need > b["total"]:
-        return ("big", f"needs about {hardware.human(need)}; this machine has "
-                       f"{hardware.human(b['total'])} for models")
+        return ("big", f"needs {with_ctx}; this machine has "
+                       f"{hardware.human(b['total'])} for models" + short)
     if size > hw["storage"]["free"]:
         return ("disk", f"{hardware.human(size)} download, "
                         f"{hardware.human(hw['storage']['free'])} free")
     if b["gpu"] and need <= b["gpu"]:
-        return ("gpu", "fits entirely on your GPU")
+        return ("gpu", f"fits entirely on your GPU: {with_ctx}" + short)
     on_cpu = need - b["gpu"]
     where = "part on your GPU, the rest on the CPU" if b["gpu"] else "on the CPU"
     # Speed on the CPU is limited by memory bandwidth: every word reads all
     # the weights there, except for mixture-of-experts models.
     if moe or on_cpu <= 5 * GB:
-        return ("ok", f"runs {where}" + (" (mixture of experts, so quicker than its size)" if moe else ""))
-    return ("slow", f"runs {where}; expect a few words per second")
+        return ("ok", f"runs {where}: {with_ctx}" +
+                (" (mixture of experts, so quicker than its size)" if moe else "") + short)
+    return ("slow", f"runs {where}: {with_ctx}; expect a few words per second" + short)
 
 
 def rows(models, hw):
@@ -256,7 +373,8 @@ def rows(models, hw):
             t = exact.get(label) or (exact.get("latest") if len(labels) == 1 else None)
             size = t["size"] if t else estimate_size(label)
             moe = is_moe(label) or any(is_moe(k) and k.startswith(label + "-") for k in exact)
-            level, why = fit(size, hw, moe)
+            max_ctx = parse_context(t["context"]) if t else None
+            level, why = fit(size, hw, moe, max_ctx=max_ctx)
             out.append({
                 "model": m["name"], "label": label, "tag": f"{m['name']}:{label}",
                 "size": size, "exact": bool(t), "moe": moe, "fit": level, "why": why,
@@ -285,8 +403,15 @@ def running():
         return False
 
 
+def show(name):
+    """A model's metadata (architecture, heads, trained context) from /api/show."""
+    return _api("/api/show", {"model": name}).get("model_info") or {}
+
+
 def installed():
-    """Installed models: name, size, parameter size, quantization, loaded."""
+    """Installed models: name, size, parameter size, quantization, and the
+    context memory from their metadata. Loaded ones also have what `ollama ps`
+    reports: real memory use, the share on the GPU and the context they got."""
     models = _api("/api/tags").get("models", [])
     loaded = {m["name"]: m for m in _api("/api/ps").get("models", [])}
     out = []
@@ -296,10 +421,21 @@ def installed():
         gpu_share = None
         if ps and ps.get("size"):
             gpu_share = ps.get("size_vram", 0) / ps["size"]
+        try:
+            kv = kv_from_info(show(m["name"]))
+        except Exception:
+            kv = None
         out.append({"name": m["name"], "size": m.get("size", 0),
                     "params": d.get("parameter_size", ""), "quant": d.get("quantization_level", ""),
-                    "family": d.get("family", ""), "loaded": bool(ps), "gpu_share": gpu_share})
+                    "family": d.get("family", ""), "loaded": bool(ps), "gpu_share": gpu_share,
+                    "kv": kv[:2] if kv else None, "max_ctx": kv[2] if kv else None,
+                    "loaded_ctx": ps.get("context_length") if ps else None})
     return out
+
+
+def installed_fit(m, hw):
+    """fit() for a row from installed(), using its real metadata."""
+    return fit(m["size"], hw, kv=m.get("kv"), max_ctx=m.get("max_ctx"))
 
 
 def delete(name):

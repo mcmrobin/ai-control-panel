@@ -6,8 +6,9 @@ from gi.repository import Adw, Gdk, Gtk
 
 import catalog
 import coding
+import hardware
 import servers
-from ui.common import BACKEND, button, run_async
+from ui.common import BACKEND, button, clear, group_add, label, run_async
 
 CONTEXTS = [("default", "Ollama's default"), ("8192", "8k tokens"), ("16384", "16k tokens"),
             ("32768", "32k tokens"), ("65536", "64k tokens"), ("131072", "128k tokens")]
@@ -68,9 +69,20 @@ class CodingPage:
         self.ctx._quiet = True
         self.ctx.connect("notify::selected", self._on_ctx)
         g.add(self.ctx)
+        self.saver = Adw.SwitchRow(
+            title="Memory saver",
+            subtitle="Flash attention and an 8-bit context cache: the context takes about half "
+                     "the memory, with almost no loss in quality.")
+        self.saver._quiet = True
+        self.saver.connect("notify::active", self._on_saver)
+        g.add(self.saver)
         self.ctx_group = g
         self.page.add(g)
         self._ctx_value = None
+
+        # ---- How the installed models fit with that context
+        self.fit_group = Adw.PreferencesGroup(title="Your Models with This Context")
+        self.page.add(self.fit_group)
 
     # ------------------------------------------------------------ helpers ----
 
@@ -93,16 +105,20 @@ class CodingPage:
     def refresh(self):
         def read():
             try:
-                names = [m["name"] for m in catalog.installed()]
+                installed = catalog.installed()
                 reachable = True
             except Exception:
-                names, reachable = [], False
+                installed, reachable = [], False
+            names = [m["name"] for m in installed]
             ctx = None
             if not servers.load().get("ollama"):
                 r = subprocess.run(["sudo", "-n", BACKEND, "ollama-context-get"], capture_output=True,
                                    text=True, timeout=10)
                 ctx = r.stdout.strip() or "default"
-            return {"models": names, "reachable": reachable, "vs": coding.vscode(), "ctx": ctx}
+                if self.win.hw:   # the context and cache type the ratings use
+                    self.win.hw["ollama"] = hardware.ollama_settings()
+            return {"models": names, "reachable": reachable, "vs": coding.vscode(), "ctx": ctx,
+                    "installed": installed}
         run_async(read, self._show)
 
     def _show(self, d, err):
@@ -146,11 +162,55 @@ class CodingPage:
             self.ctx.set_selected(names.index(d["ctx"]) if d["ctx"] in names else 0)
             self.ctx._quiet = False
             low = d["ctx"] == "default" or int(d["ctx"]) < coding.CONTEXT_NEEDED
-            self.ctx.set_subtitle("Below what coding tools need" if low else "")
+            self.ctx.set_subtitle("Below the 64k coding tools need" if low else "Enough for coding tools")
+            self.saver._quiet = True
+            self.saver.set_active(catalog.kv_cache_type(self.win.hw or {}) != "f16")
+            self.saver._quiet = False
         else:
             self.ctx_group.set_description(f"Set it on {where}, where the model server runs.")
+        self._show_fit(d)
+
+    def _show_fit(self, d):
+        """Each installed model's badge at the rated context: what VS Code's
+        chat will get. Only for this computer's Ollama (the panel knows its hardware)."""
+        clear(self.fit_group)
+        hw = self.win.hw
+        show = d["ctx"] is not None and bool(d["installed"]) and bool(hw)
+        self.fit_group.set_visible(show)
+        self.vs_models.set_visible(not show)   # the list below says it better
+        if not show:
+            return
+        ctx = catalog.rated_context(hw)
+        self.fit_group.set_description(
+            f"Rated for a {catalog.ktokens(ctx)} context, with the memory saver "
+            f"{'on' if catalog.kv_cache_type(hw) != 'f16' else 'off'}. The context's memory "
+            "depends on how a model is built, not just its size: two models of the same size "
+            "can need very different amounts. A model marked Fast replies quickly in VS Code.")
+        order = {lvl: i for i, lvl in enumerate(catalog.FIT_LABELS)}
+        rows = []
+        for m in d["installed"]:
+            level, why = catalog.installed_fit(m, hw)
+            rows.append((order.get(level, 9), m["name"], level, why))
+        for _o, name, level, why in sorted(rows):
+            row = Adw.ActionRow(title=name, subtitle=why[:1].upper() + why[1:], use_markup=False)
+            b = label(catalog.FIT_LABELS[level], ("badge", level if level != "disk" else "ok"))
+            b.set_valign(Gtk.Align.CENTER)
+            row.add_suffix(b)
+            group_add(self.fit_group, row)
 
     # ------------------------------------------------------------ actions ----
+
+    def _on_saver(self, *_):
+        if self.saver._quiet:
+            return
+        on = self.saver.get_active()
+        self.win.confirm(
+            "Turn on the memory saver?" if on else "Turn off the memory saver?",
+            "Ollama restarts, which stops any chat that's answering right now.",
+            "Turn On" if on else "Turn Off",
+            lambda: self.win.exec_backend(["ollama-memory-saver", "on" if on else "off"],
+                                          "Changing Ollama's memory saver", then=self.refresh),
+            cancel=self.refresh)
 
     def _on_ctx(self, *_):
         if self.ctx._quiet:

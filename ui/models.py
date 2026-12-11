@@ -182,6 +182,8 @@ class ModelsPage:
             text += f"; showing the first {MAX_ROWS}"
         if estimated:
             text += ". Sizes marked ≈ are estimates until you open the model"
+        text += (f". Badges include the memory for a {catalog.ktokens(catalog.rated_context(self.win.hw))} "
+                 "context, what coding tools need")
         self.summary.set_label(text + ".")
         self.discover_stack.set_visible_child_name("list" if rows else "empty")
         return False
@@ -242,8 +244,10 @@ class ModelsPage:
         page.add(about)
 
         main = Adw.PreferencesGroup(title="Sizes",
-                                    description="The default build of each size (4-bit). "
-                                                "Badges are for this machine.")
+                                    description="The default build of each size (4-bit). Badges are "
+                                                "for this machine, with the "
+                                                f"{catalog.ktokens(catalog.rated_context(self.win.hw))} "
+                                                "context coding tools need.")
         main.set_header_suffix(Adw.Spinner())
         page.add(main)
         other = Adw.PreferencesGroup(title="Other builds",
@@ -265,7 +269,7 @@ class ModelsPage:
                 is_alias = t in aliases
                 moe = catalog.is_moe(t["tag"]) or any(
                     catalog.is_moe(x["tag"]) and x["tag"].startswith(t["tag"] + "-") for x in tags)
-                level, why = catalog.fit(t["size"], hw, moe)
+                level, why = catalog.fit(t["size"], hw, moe, max_ctx=catalog.parse_context(t["context"]))
                 full = f"{model_name}:{t['tag']}"
                 row = Adw.ActionRow(title=full, use_markup=False,
                                     subtitle=f"{human(t['size'])} · {t['context']} context · "
@@ -363,13 +367,18 @@ class ModelsPage:
             bits.append(f"{m['params']} parameters")
         if m["quant"]:
             bits.append(m["quant"])
+        if m["max_ctx"]:
+            bits.append(f"up to {catalog.ktokens(m['max_ctx'])} context")
         if m["loaded"]:
+            # What Ollama really did, from ollama ps: the check on the rating.
             share = m["gpu_share"] or 0
-            bits.append("loaded now, " + ("all on GPU" if share > 0.99 else
-                                          f"{share:.0%} on GPU" if share > 0 else "on CPU"))
+            bits.append("loaded now" + (f" with a {catalog.ktokens(m['loaded_ctx'])} context"
+                                        if m["loaded_ctx"] else "") + ", "
+                        + ("all on GPU" if share > 0.99 else
+                           f"{share:.0%} on GPU" if share > 0 else "on CPU"))
         row = Adw.ActionRow(title=m["name"], subtitle=" · ".join(bits), use_markup=False)
         if self.win.hw:
-            level, why = catalog.fit(m["size"], self.win.hw)
+            level, why = catalog.installed_fit(m, self.win.hw)
             b = _badge(level if level != "disk" else "ok")
             b.set_tooltip_text(why)
             row.add_suffix(b)

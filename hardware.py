@@ -156,6 +156,28 @@ def ollama_compute():
     return result
 
 
+# The systemd override ai_backend.sh writes (readable by everyone).
+OLLAMA_OVERRIDE = "/etc/systemd/system/ollama.service.d/override.conf"
+
+
+def ollama_settings():
+    """This computer's Ollama settings from its systemd override:
+    {"context": tokens or None for Ollama's default, "kv_cache": "f16" | "q8_0" | "q4_0",
+     "flash": True, False or None (Ollama decides)}."""
+    env = {}
+    try:
+        with open(OLLAMA_OVERRIDE) as f:
+            for m in re.finditer(r'Environment="(\w+)=([^"]*)"', f.read()):
+                env[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+    ctx = env.get("OLLAMA_CONTEXT_LENGTH", "")
+    flash = env.get("OLLAMA_FLASH_ATTENTION")
+    return {"context": int(ctx) if ctx.isdigit() else None,
+            "kv_cache": env.get("OLLAMA_KV_CACHE_TYPE") or "f16",
+            "flash": None if flash is None else flash.lower() in ("1", "true")}
+
+
 def model_storage():
     for d in OLLAMA_MODEL_DIRS:
         if os.path.isdir(d):
@@ -182,7 +204,8 @@ def local_ip():
 def detect():
     """Everything above in one dict, plus the memory budget for models."""
     hw = {"cpu": cpu(), "memory": memory(), "gpus": gpus(),
-          "ollama_gpus": ollama_compute(), "storage": model_storage(), "ip": local_ip()}
+          "ollama_gpus": ollama_compute(), "storage": model_storage(), "ip": local_ip(),
+          "ollama": ollama_settings()}
     hw["budget"] = budget(hw)
     return hw
 

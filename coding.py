@@ -10,8 +10,10 @@ small local models don't make reliably.
 import shutil
 import subprocess
 
+import catalog
+
 VSCODE_EXT = "Ollama.ollama"
-CONTEXT_NEEDED = 65536   # Ollama's docs: coding tools need a 64k-token context or more
+CONTEXT_NEEDED = catalog.CODING_CONTEXT   # Ollama's docs: coding tools need 64k tokens or more
 
 
 def vscode():
