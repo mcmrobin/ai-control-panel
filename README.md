@@ -2,9 +2,11 @@
 
 **Never get stuck at your Claude limit: keep coding in VS Code with a free model on your own hardware.**
 
+Read the story behind it: [AI Control Panel: keep coding in VS Code when you hit your Claude limit](https://robinsons.page/blog/ai-control-panel/).
+
 Claude is what you want doing the real work, but a subscription has usage limits, and some days you hit them halfway through a task. AI Control Panel lets you keep going: it puts a model running on your own hardware into VS Code's chat, next to the models you already use, through Ollama's extension. When you hit your limit, pick the local model and carry on, for free, privately, and even offline. There's nothing to switch back: Claude Code and Claude Desktop stay on your subscription, ready when your limit resets.
 
-A local model is a stand-in, not a replacement: it's far less capable than Claude. So the panel also does everything needed to make that stand-in as good as your hardware allows. It works out which models your computer can run, downloads them, runs Ollama and Open WebUI, and can use a bigger computer's models over your network. It runs on Ubuntu, so even an old laptop can keep you working.
+A local model is a stand-in, not a replacement: it's far less capable than Claude. So the panel also does everything needed to make that stand-in as good as your hardware allows. It works out which models your computer can run, from Ollama's library or Hugging Face, downloads them, runs the servers they need, and can use a bigger computer's models over your network. It runs on Ubuntu, so even an old laptop can keep you working.
 
 ![Coding Tools: VS Code's chat with your local models, through Ollama's extension](https://raw.githubusercontent.com/mcmrobin/ai-control-panel/main/docs/screenshots/coding.png)
 
@@ -327,7 +329,7 @@ A tool marked *(partial)* is installed but missing a companion package (for exam
 
 ## Author
 
-Built by Robin · [robinsons.page](https://robinsons.page) · [LinkedIn](https://www.linkedin.com/in/chellakumar-mark-robinson-manonmani-09762722)
+Built by Robin · [robinsons.page](https://robinsons.page) · [Blog post](https://robinsons.page/blog/ai-control-panel/) · [LinkedIn](https://www.linkedin.com/in/chellakumar-mark-robinson-manonmani-09762722)
 
 ## License
 
